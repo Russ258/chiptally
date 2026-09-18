@@ -57,7 +57,7 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
       visible={visible}
       transparent
       animationType="slide"
-      supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
     >
       <View style={styles.overlay}>
         <View style={[styles.modal, { backgroundColor: theme.surface }]}>
@@ -65,7 +65,7 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
             Award Pot (<Text style={{ fontFamily: monoFont }}>${pot}</Text>)
           </Text>
 
-          <ScrollView style={{ maxHeight: 340 }}>
+          <ScrollView style={styles.scrollArea}>
             {sidePots.map((sidePot, layerIndex) => {
               const eligible = players.filter((p) => sidePot.eligibleSeatIndices.includes(p.seatIndex));
               const selection = layerSelections[layerIndex] || { selectedIds: [], remainderSeat: null };
@@ -155,7 +155,11 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.55)', padding: 24 },
-  modal: { borderRadius: 10, padding: 22 },
+  // Bounded so the modal can never exceed the screen (critical on a short landscape phone); the button row is a
+  // sibling AFTER the flex-shrinking ScrollView rather than inside it, so Cancel/Award always stay on-screen and
+  // only the pot/winner list scrolls when there isn't room for everything.
+  modal: { borderRadius: 10, padding: 22, maxHeight: '92%' },
+  scrollArea: { flexGrow: 0, flexShrink: 1 },
   title: { fontSize: 19, fontWeight: '700', marginBottom: 4 },
   subtitle: { fontSize: 14, marginBottom: 12 },
   layerBlock: { marginBottom: 16 },

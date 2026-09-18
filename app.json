@@ -6,9 +6,9 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "icon": "./assets/chip-logo.png",
+    "icon": "./assets/app-icon.png",
     "splash": {
-      "image": "./assets/chip-logo.png",
+      "image": "./assets/chip-icon-transparent.png",
       "resizeMode": "contain",
       "backgroundColor": "#0E0F12"
     },
@@ -22,7 +22,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/chip-logo.png",
+        "foregroundImage": "./assets/chip-icon-transparent.png",
         "backgroundColor": "#0E0F12"
       },
       "edgeToEdgeEnabled": true,
@@ -33,6 +33,12 @@
       "eas": {
         "projectId": "955760de-8ba3-4880-9ba8-d6dd89e573e4"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/955760de-8ba3-4880-9ba8-d6dd89e573e4"
     }
   }
 }

@@ -7,7 +7,8 @@ import QRCode from 'react-native-qrcode-svg';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { startHand, claimSeat, addGuestPlayer } from '../lib/firestoreTransactions';
+import { startHand, claimSeat, addGuestPlayer, swapSeats } from '../lib/firestoreTransactions';
+import { avatarColorFor } from '../lib/avatarColor';
 import { monoFont, displayFont } from '../theme/fonts';
 
 export default function LobbyScreen({ route, navigation }) {
@@ -22,6 +23,8 @@ export default function LobbyScreen({ route, navigation }) {
   const [addName, setAddName] = useState('');
   const [addBuyIn, setAddBuyIn] = useState('');
   const [starting, setStarting] = useState(false);
+  const [rearranging, setRearranging] = useState(false);
+  const [selectedSeatIndex, setSelectedSeatIndex] = useState(null);
 
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'games', gameCode), (snap) => {
@@ -57,18 +60,27 @@ export default function LobbyScreen({ route, navigation }) {
   const seats = Array.from({ length: game.seatCount }, (_, i) => i);
   const occupantOf = (seatIndex) => players.find((p) => p.seatIndex === seatIndex);
 
-  // Opens the claim-seat modal for an empty seat, defaulting the buy-in to the game's configured default.
+  // A player who left mid-session (or was reset for some other reason) keeps their frozen stack on their doc —
+  // rejoining shouldn't force a fresh buy-in on top of chips they never cashed out.
+  const hasBankedStack = (me?.stack || 0) > 0;
+
+  // Opens the claim-seat modal for an empty seat, defaulting the buy-in to the game's configured default (or to
+  // 0 if the player already has banked chips to sit back down with).
   const openClaimSeat = (seatIndex) => {
     if (me?.seatIndex !== null && me?.seatIndex !== undefined) return;
-    setClaimBuyIn(String(game.defaultBuyIn));
+    setClaimBuyIn(hasBankedStack ? '0' : String(game.defaultBuyIn));
     setClaimSeatIndex(seatIndex);
   };
 
   // Confirms the local player's seat choice and buy-in, writing their player doc.
   const confirmClaimSeat = async () => {
-    const amt = parseInt(claimBuyIn, 10);
-    if (!amt || amt <= 0) {
+    const amt = parseInt(claimBuyIn, 10) || 0;
+    if (amt <= 0 && !hasBankedStack) {
       Alert.alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
+      return;
+    }
+    if (amt < 0) {
+      Alert.alert('Invalid buy-in', 'Buy-in cannot be negative.');
       return;
     }
     if (occupantOf(claimSeatIndex)) {
@@ -115,6 +127,28 @@ export default function LobbyScreen({ route, navigation }) {
     }
   };
 
+  // Handles a seat tap while the host's "Rearrange Seats" mode is on: first tap on an occupied seat selects it
+  // (highlighted), a second tap on any other seat moves that player there — swapping with whoever's already in
+  // the target seat if it's occupied, or just relocating if it's empty. Tapping the same seat again deselects.
+  const handleRearrangeTap = async (seatIndex) => {
+    if (selectedSeatIndex === null) {
+      if (occupantOf(seatIndex)) setSelectedSeatIndex(seatIndex);
+      return;
+    }
+    if (selectedSeatIndex === seatIndex) {
+      setSelectedSeatIndex(null);
+      return;
+    }
+    const playerA = occupantOf(selectedSeatIndex);
+    const playerB = occupantOf(seatIndex);
+    setSelectedSeatIndex(null);
+    try {
+      await swapSeats(gameCode, playerA.id, selectedSeatIndex, seatIndex, playerB?.id);
+    } catch (e) {
+      Alert.alert('Could not move seat', e.message);
+    }
+  };
+
   // Runs the hand-start transaction and flips the game to active; all clients auto-navigate via their game doc listener.
   const handleStartGame = async () => {
     setStarting(true);
@@ -128,15 +162,61 @@ export default function LobbyScreen({ route, navigation }) {
     }
   };
 
+  // Same avatar + name-plate visual language as the in-game Seat.js card: an initials circle beside the name,
+  // rather than name-only text, so a player's identity reads consistently from lobby through to the table.
+  const renderAvatar = (occupant) => {
+    const initial = occupant.displayName.trim().charAt(0).toUpperCase() || '?';
+    const avatarColor = avatarColorFor(occupant.displayName, theme.avatarPalette);
+    return (
+      <View style={[styles.avatar, { backgroundColor: avatarColor }]}>
+        <Text style={styles.avatarText}>{initial}</Text>
+      </View>
+    );
+  };
+
   const renderSeat = ({ item: seatIndex }) => {
     const occupant = occupantOf(seatIndex);
+    const isSelected = rearranging && selectedSeatIndex === seatIndex;
+
+    if (rearranging) {
+      return (
+        <TouchableOpacity
+          style={[
+            styles.seatCard,
+            {
+              backgroundColor: theme.surface,
+              borderColor: isSelected ? theme.accent : theme.border,
+              borderWidth: isSelected ? 2 : 1,
+              shadowColor: theme.shadow,
+            },
+          ]}
+          onPress={() => handleRearrangeTap(seatIndex)}
+        >
+          <Text style={[styles.seatLabel, { color: theme.textSecondary }]}>Seat {seatIndex + 1}</Text>
+          {occupant ? (
+            <View style={styles.seatRow}>
+              {renderAvatar(occupant)}
+              <Text style={[styles.seatName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>{occupant.displayName}</Text>
+            </View>
+          ) : (
+            <Text style={[styles.seatBuyIn, { color: theme.textSecondary }]}>
+              {selectedSeatIndex !== null ? 'Tap to move here' : 'Empty'}
+            </Text>
+          )}
+        </TouchableOpacity>
+      );
+    }
+
     return (
-      <View style={[styles.seatCard, { backgroundColor: occupant ? theme.surfaceAlt : theme.surface, borderColor: theme.border }]}>
+      <View style={[styles.seatCard, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadow }]}>
         <Text style={[styles.seatLabel, { color: theme.textSecondary }]}>Seat {seatIndex + 1}</Text>
         {occupant ? (
-          <View>
-            <Text style={[styles.seatName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>{occupant.displayName}</Text>
-            <Text style={[styles.seatBuyIn, { color: theme.textSecondary, fontFamily: monoFont }]}>${occupant.totalBuyIn} buy-in</Text>
+          <View style={styles.seatRow}>
+            {renderAvatar(occupant)}
+            <View>
+              <Text style={[styles.seatName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>{occupant.displayName}</Text>
+              <Text style={[styles.seatBuyIn, { color: theme.textSecondary, fontFamily: monoFont }]}>${occupant.totalBuyIn} buy-in</Text>
+            </View>
           </View>
         ) : (
           <View style={styles.emptySeatActions}>
@@ -179,6 +259,20 @@ export default function LobbyScreen({ route, navigation }) {
 
       {isHost && (
         <TouchableOpacity
+          style={[styles.rearrangeBtn, { borderColor: rearranging ? theme.accent : theme.border }]}
+          onPress={() => {
+            setRearranging((r) => !r);
+            setSelectedSeatIndex(null);
+          }}
+        >
+          <Text style={[styles.rearrangeBtnText, { color: rearranging ? theme.accent : theme.textSecondary }]}>
+            {rearranging ? (selectedSeatIndex !== null ? 'Pick a seat to move them to' : 'Done Rearranging') : 'Rearrange Seats'}
+          </Text>
+        </TouchableOpacity>
+      )}
+
+      {isHost && !rearranging && (
+        <TouchableOpacity
           style={[styles.startBtn, { backgroundColor: seatedCount >= 2 ? theme.accent : theme.border }]}
           onPress={handleStartGame}
           disabled={seatedCount < 2 || starting}
@@ -198,6 +292,11 @@ export default function LobbyScreen({ route, navigation }) {
               style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
               value={claimBuyIn} onChangeText={setClaimBuyIn} keyboardType="number-pad"
             />
+            {hasBankedStack && (
+              <Text style={[styles.hint, { color: theme.textSecondary }]}>
+                You have ${me.stack} banked from earlier — leave at $0 to sit back down with it, or add more on top.
+              </Text>
+            )}
             <View style={styles.modalBtns}>
               <TouchableOpacity onPress={() => setClaimSeatIndex(null)}>
                 <Text style={[styles.cancelLink, { color: theme.textSecondary }]}>Cancel</Text>
@@ -248,8 +347,14 @@ const styles = StyleSheet.create({
   blinds: { fontSize: 13, marginTop: 4 },
   qrWrap: { marginTop: 14, padding: 10, borderRadius: 10 },
   list: { paddingHorizontal: 16, paddingBottom: 16 },
-  seatCard: { borderRadius: 8, borderWidth: 1, padding: 14, marginBottom: 10 },
-  seatLabel: { fontSize: 11, marginBottom: 4 },
+  seatCard: {
+    borderRadius: 10, borderWidth: 1, padding: 14, marginBottom: 10,
+    shadowOffset: { width: 0, height: 2 }, shadowOpacity: 1, shadowRadius: 4, elevation: 2,
+  },
+  seatLabel: { fontSize: 11, marginBottom: 6 },
+  seatRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatar: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   seatName: { fontSize: 16, fontWeight: '600' },
   seatBuyIn: { fontSize: 12, marginTop: 2 },
   emptySeatActions: { flexDirection: 'row', gap: 10 },
@@ -258,6 +363,11 @@ const styles = StyleSheet.create({
   seatBtnText: { fontWeight: '600', fontSize: 13 },
   startBtn: { margin: 16, paddingVertical: 15, borderRadius: 8, alignItems: 'center' },
   startBtnText: { fontSize: 15, fontWeight: '700' },
+  rearrangeBtn: {
+    marginHorizontal: 16, marginTop: 16, marginBottom: 4, paddingVertical: 12, borderRadius: 8,
+    borderWidth: 1, alignItems: 'center',
+  },
+  rearrangeBtnText: { fontSize: 14, fontWeight: '600' },
   modalOverlay: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)', padding: 24 },
   modal: { borderRadius: 10, padding: 22 },
   modalTitle: { fontSize: 17, fontWeight: '700', marginBottom: 14 },
@@ -265,6 +375,7 @@ const styles = StyleSheet.create({
   input: {
     height: 46, borderRadius: 6, paddingHorizontal: 14, fontSize: 15, borderWidth: 1, marginBottom: 14,
   },
+  hint: { fontSize: 11, marginTop: -8, marginBottom: 14 },
   modalBtns: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   cancelLink: { fontSize: 15 },
   confirmBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 6 },

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
@@ -11,6 +11,7 @@ import { generateUniqueGameCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
 import {
   DEFAULT_SEAT_COUNT, DEFAULT_SMALL_BLIND, DEFAULT_BIG_BLIND, DEFAULT_BUY_IN, DEFAULT_STRADDLE_MULTIPLIER,
+  DEFAULT_CHIP_DENOM_MULTIPLIERS,
 } from '../lib/constants';
 import { monoFont, displayFont } from '../theme/fonts';
 import SuitsLogo from '../components/SuitsLogo';
@@ -40,6 +41,9 @@ export default function HomeScreen({ navigation }) {
   const [buyIn, setBuyIn] = useState(String(DEFAULT_BUY_IN));
   const [straddleEnabled, setStraddleEnabled] = useState(false);
   const [straddleAmount, setStraddleAmount] = useState(String(DEFAULT_BIG_BLIND * DEFAULT_STRADDLE_MULTIPLIER));
+  const [chipDenoms, setChipDenoms] = useState(
+    DEFAULT_CHIP_DENOM_MULTIPLIERS.map((m) => m * DEFAULT_BIG_BLIND).join(', ')
+  );
   const [creating, setCreating] = useState(false);
 
   const [joinCode, setJoinCode] = useState('');
@@ -68,6 +72,11 @@ export default function HomeScreen({ navigation }) {
       Alert.alert('Invalid straddle', 'Straddle amount must be greater than the big blind.');
       return;
     }
+    const chipDenominations = chipDenoms.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0);
+    if (chipDenominations.length === 0) {
+      Alert.alert('Invalid chip denominations', 'Enter at least one positive number, separated by commas.');
+      return;
+    }
 
     setCreating(true);
     try {
@@ -81,6 +90,7 @@ export default function HomeScreen({ navigation }) {
         defaultBuyIn: buyInAmt,
         straddleEnabled,
         straddleAmount: straddleEnabled ? straddleAmt : 0,
+        chipDenominations: chipDenominations.sort((a, b) => a - b),
         currentHandNumber: 0,
         dealerSeatIndex: null,
         sbSeatIndex: null,
@@ -127,8 +137,13 @@ export default function HomeScreen({ navigation }) {
       }
       const playerRef = doc(db, 'games', code, 'players', user.uid);
       const playerSnap = await getDoc(playerRef);
+      const trimmedName = joinName.trim();
       if (!playerSnap.exists()) {
-        await setDoc(playerRef, buildPlayerDoc(joinName.trim(), { photoURL: user.photoURL || null }));
+        await setDoc(playerRef, buildPlayerDoc(trimmedName, { photoURL: user.photoURL || null }));
+      } else if (playerSnap.data().displayName !== trimmedName) {
+        // Rejoining with a different typed name (a nickname change, a typo fix, someone else's phone last time)
+        // used to be silently dropped — the old doc's name just stuck around forever.
+        await updateDoc(playerRef, { displayName: trimmedName });
       }
       navigation.navigate('Lobby', { gameCode: code });
     } catch (e) {
@@ -207,6 +222,15 @@ export default function HomeScreen({ navigation }) {
               value={buyIn} onChangeText={setBuyIn} keyboardType="number-pad"
             />
 
+            <Text style={[styles.label, { color: theme.textSecondary }]}>Chip denominations (quick-raise buttons)</Text>
+            <TextInput
+              style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
+              value={chipDenoms} onChangeText={setChipDenoms} placeholder="e.g. 2, 4, 10, 20" placeholderTextColor={theme.textSecondary}
+            />
+            <Text style={[styles.hint, { color: theme.textSecondary }]}>
+              Comma-separated. Whatever currency you're playing in — set these to match.
+            </Text>
+
             <View style={styles.switchRow}>
               <Text style={[styles.label, { color: theme.textSecondary, marginTop: 0 }]}>Allow straddle (UTG only)</Text>
               <Switch value={straddleEnabled} onValueChange={setStraddleEnabled} trackColor={{ true: theme.accent }} />
@@ -276,6 +300,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: 10, borderWidth: 1, padding: 20 },
   cardTitle: { fontSize: 19, fontWeight: '700', marginBottom: 16 },
   label: { fontSize: 12, marginBottom: 6, marginTop: 10, fontWeight: '500' },
+  hint: { fontSize: 11, marginTop: 4 },
   input: {
     height: 46, borderRadius: 6, paddingHorizontal: 14, fontSize: 15, borderWidth: 1,
   },

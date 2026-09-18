@@ -1,7 +1,9 @@
+import { Platform } from 'react-native';
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { getAuth, initializeAuth, getReactNativePersistence } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -15,8 +17,24 @@ const firebaseConfig = {
 // True once real Firebase credentials have been filled into .env (see .env.example); false on a fresh, unconfigured clone.
 export const isFirebaseConfigured = !!firebaseConfig.apiKey;
 
-const app = initializeApp(firebaseConfig);
+const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
 
-export const auth = isFirebaseConfigured ? getAuth(app) : null;
+// On native, auth has no persistence unless explicitly given AsyncStorage — without this, every app restart
+// (force-quit/reopen, not just a dev reload) silently creates a brand-new anonymous identity, orphaning
+// whatever seat/account/friends were tied to the previous session. Web already persists via the browser's own
+// IndexedDB through plain getAuth(), so only native needs the explicit persistence layer. initializeAuth throws
+// if called twice on the same app instance (e.g. Fast Refresh re-running this module) — fall back to getAuth()
+// in that case to just grab the already-initialized instance instead of crashing.
+function createAuth() {
+  if (!app) return null;
+  if (Platform.OS === 'web') return getAuth(app);
+  try {
+    return initializeAuth(app, { persistence: getReactNativePersistence(AsyncStorage) });
+  } catch (e) {
+    return getAuth(app);
+  }
+}
+
+export const auth = createAuth();
 export const db = isFirebaseConfigured ? getFirestore(app) : null;
 export const storage = isFirebaseConfigured ? getStorage(app) : null;

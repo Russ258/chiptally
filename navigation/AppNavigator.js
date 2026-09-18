@@ -2,6 +2,7 @@ import React from 'react';
 import { View, TouchableOpacity, Text, Image, StyleSheet } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useTheme } from '../contexts/ThemeContext';
+import { monoFont } from '../theme/fonts';
 import { useAuth } from '../contexts/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
 import { displayFont } from '../theme/fonts';
@@ -38,9 +39,10 @@ function ProfileButton({ navigation }) {
 
 // Small header button linking to the leaderboard, styled to match the profile button next to it.
 function LeaderboardButton({ navigation }) {
+  const { theme } = useTheme();
   return (
     <TouchableOpacity style={styles.leaderboardBtn} onPress={() => navigation.navigate('Leaderboard')}>
-      <Text style={styles.leaderboardIcon}>🏆</Text>
+      <Text style={[styles.leaderboardText, { fontFamily: monoFont, color: theme.badgeBB, borderColor: theme.badgeBB }]}>RANK</Text>
     </TouchableOpacity>
   );
 }
@@ -89,7 +91,7 @@ export default function AppNavigator() {
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center' },
   leaderboardBtn: { marginRight: 12 },
-  leaderboardIcon: { fontSize: 20 },
+  leaderboardText: { fontSize: 10, fontWeight: '700', borderWidth: 1, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 4 },
   profileBtn: { marginRight: 8 },
   profileAvatar: { width: 30, height: 30, borderRadius: 15, borderWidth: 1 },
   profilePlaceholder: { alignItems: 'center', justifyContent: 'center' },

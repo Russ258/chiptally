@@ -13,9 +13,6 @@ export default function PotDisplay({ pot, street, currentBetToMatch }) {
   const { theme } = useTheme();
   return (
     <View style={styles.container}>
-      <View style={styles.glowWrap} pointerEvents="none">
-        <View style={[styles.glow, { backgroundColor: theme.accentSoft }]} />
-      </View>
       <Text style={[styles.potLabel, { color: theme.textSecondary }]}>POT</Text>
       <Text
         style={[
@@ -41,13 +38,9 @@ export default function PotDisplay({ pot, street, currentBetToMatch }) {
 
 const styles = StyleSheet.create({
   container: { alignItems: 'center', justifyContent: 'center' },
-  glowWrap: {
-    ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center',
-  },
-  glow: { width: 84, height: 84, borderRadius: 42 },
   potLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 2 },
   potAmount: {
-    fontSize: 32, fontWeight: '800', lineHeight: 36, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 12,
+    fontSize: 46, fontWeight: '800', lineHeight: 50, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 12,
   },
   street: { fontSize: 12, marginTop: 1, fontWeight: '600' },
   betToMatch: { fontSize: 13, marginTop: 6, fontWeight: '700' },

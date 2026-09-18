@@ -10,10 +10,12 @@ function clampRaise(amount, minRaiseTotal, maxRaiseTotal) {
 }
 
 // Bottom action bar for the local player's turn: fold/check/call/raise/all-in, plus a conditional straddle button for UTG.
-// The raise panel offers pot-fraction quick-bet buttons and a slider instead of a numeric text field.
+// The raise panel offers a slider plus host-configured chip-denomination buttons (each press adds that chip's
+// value on top of whatever's already dialed in, like physically dropping chips into the raise, rather than
+// jumping straight to a fixed target) and small step arrows for nudging the total by the smallest denomination.
 export default function ActionBar({
-  toCall, canCheck, myStack, myStreetBet, pot, minRaiseTotal, maxRaiseTotal,
-  canStraddle, straddleAmount,
+  toCall, canCheck, myStack, myStreetBet, minRaiseTotal, maxRaiseTotal, chipDenominations,
+  canStraddle, straddleAmount, busy,
   onFold, onCheck, onCall, onRaise, onAllIn, onStraddle,
 }) {
   const { theme } = useTheme();
@@ -21,6 +23,7 @@ export default function ActionBar({
   const [raiseValue, setRaiseValue] = useState(minRaiseTotal);
 
   const currentBetToMatch = myStreetBet + toCall;
+  const step = chipDenominations && chipDenominations.length > 0 ? chipDenominations[0] : 1;
 
   const openRaisePanel = () => {
     setRaiseValue(minRaiseTotal);
@@ -32,43 +35,58 @@ export default function ActionBar({
     onRaise(Math.round(raiseValue));
   };
 
-  const potFractionButtons = [
-    { label: '¼ Pot', amount: currentBetToMatch + 0.25 * pot },
-    { label: '½ Pot', amount: currentBetToMatch + 0.5 * pot },
-    { label: '¾ Pot', amount: currentBetToMatch + 0.75 * pot },
-    { label: 'Pot', amount: currentBetToMatch + pot },
-  ];
+  const addChip = (amount) => {
+    setRaiseValue((v) => clampRaise(Math.round(v) + amount, minRaiseTotal, maxRaiseTotal));
+  };
+
+  const nudge = (delta) => {
+    setRaiseValue((v) => clampRaise(Math.round(v) + delta, minRaiseTotal, maxRaiseTotal));
+  };
 
   if (raiseOpen) {
     return (
       <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
         <Text style={[styles.raiseAmount, { color: theme.accent, fontFamily: monoFont }]}>
-          ${Math.round(raiseValue)}
+          Raise by ${Math.round(raiseValue) - currentBetToMatch}
         </Text>
         <Text style={[styles.raiseRange, { color: theme.textSecondary, fontFamily: monoFont }]}>
-          min ${minRaiseTotal} · max ${maxRaiseTotal}
+          to ${Math.round(raiseValue)} total · min by ${minRaiseTotal - currentBetToMatch} · max by ${maxRaiseTotal - currentBetToMatch}
         </Text>
 
-        <Slider
-          style={styles.slider}
-          minimumValue={minRaiseTotal}
-          maximumValue={maxRaiseTotal}
-          step={1}
-          value={raiseValue}
-          onValueChange={setRaiseValue}
-          minimumTrackTintColor={theme.accent}
-          maximumTrackTintColor={theme.border}
-          thumbTintColor={theme.accent}
-        />
+        <View style={styles.sliderRow}>
+          <TouchableOpacity
+            style={[styles.stepBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+            onPress={() => nudge(-step)}
+          >
+            <Text style={[styles.stepBtnText, { color: theme.text }]}>−</Text>
+          </TouchableOpacity>
+          <Slider
+            style={styles.slider}
+            minimumValue={minRaiseTotal}
+            maximumValue={maxRaiseTotal}
+            step={1}
+            value={raiseValue}
+            onValueChange={setRaiseValue}
+            minimumTrackTintColor={theme.accent}
+            maximumTrackTintColor={theme.border}
+            thumbTintColor={theme.accent}
+          />
+          <TouchableOpacity
+            style={[styles.stepBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+            onPress={() => nudge(step)}
+          >
+            <Text style={[styles.stepBtnText, { color: theme.text }]}>+</Text>
+          </TouchableOpacity>
+        </View>
 
         <View style={styles.quickRow}>
-          {potFractionButtons.map((b) => (
+          {(chipDenominations || []).map((amount) => (
             <TouchableOpacity
-              key={b.label}
+              key={amount}
               style={[styles.quickBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-              onPress={() => setRaiseValue(clampRaise(Math.round(b.amount), minRaiseTotal, maxRaiseTotal))}
+              onPress={() => addChip(amount)}
             >
-              <Text style={[styles.quickBtnText, { color: theme.text }]}>{b.label}</Text>
+              <Text style={[styles.quickBtnText, { color: theme.text, fontFamily: monoFont }]}>+${amount}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -77,7 +95,7 @@ export default function ActionBar({
           <TouchableOpacity onPress={() => setRaiseOpen(false)} style={styles.cancelBtn}>
             <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Cancel</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.confirmRaiseBtn, { backgroundColor: theme.accent }]} onPress={confirmRaise}>
+          <TouchableOpacity style={[styles.confirmRaiseBtn, { backgroundColor: theme.accent }]} onPress={confirmRaise} disabled={busy}>
             <Text style={[styles.confirmRaiseText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Confirm Raise</Text>
           </TouchableOpacity>
         </View>
@@ -89,36 +107,42 @@ export default function ActionBar({
     <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
       <View style={styles.row}>
         <TouchableOpacity
-          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, busy && styles.btnDisabled]}
           onPress={onFold}
+          disabled={busy}
         >
           <Text style={[styles.btnText, { color: theme.red, fontFamily: displayFont, fontWeight: 'normal' }]}>Fold</Text>
         </TouchableOpacity>
         {canCheck ? (
-          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }]} onPress={onCheck}>
+          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }, busy && styles.btnDisabled]} onPress={onCheck} disabled={busy}>
             <Text style={[styles.btnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Check</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }]} onPress={onCall}>
+          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }, busy && styles.btnDisabled]} onPress={onCall} disabled={busy}>
             <Text style={[styles.btnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>
               Call <Text style={{ fontFamily: monoFont }}>${Math.min(toCall, myStack)}</Text>
             </Text>
           </TouchableOpacity>
         )}
         {maxRaiseTotal > minRaiseTotal && (
-          <TouchableOpacity style={[styles.btn, styles.btnOutline, { borderColor: theme.accent }]} onPress={openRaisePanel}>
+          <TouchableOpacity
+            style={[styles.btn, styles.btnOutline, { borderColor: theme.accent }, busy && styles.btnDisabled]}
+            onPress={openRaisePanel}
+            disabled={busy}
+          >
             <Text style={[styles.btnText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Raise</Text>
           </TouchableOpacity>
         )}
         <TouchableOpacity
-          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
+          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, busy && styles.btnDisabled]}
           onPress={onAllIn}
+          disabled={busy}
         >
           <Text style={[styles.btnText, { color: theme.badgeBB, fontFamily: displayFont, fontWeight: 'normal' }]}>All-In</Text>
         </TouchableOpacity>
       </View>
       {canStraddle && (
-        <TouchableOpacity style={[styles.straddleBtn, { borderColor: theme.accent }]} onPress={onStraddle}>
+        <TouchableOpacity style={[styles.straddleBtn, { borderColor: theme.accent }, busy && styles.btnDisabled]} onPress={onStraddle} disabled={busy}>
           <Text style={[styles.straddleText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>
             Post Straddle (<Text style={{ fontFamily: monoFont }}>${straddleAmount}</Text>)
           </Text>
@@ -128,23 +152,32 @@ export default function ActionBar({
   );
 }
 
+// Sizing follows the 44pt-minimum-touch-target rule throughout: these are the buttons people hammer mid-hand,
+// often one-handed with the phone flat on a table, so every primary control is at least 48pt tall with full-width
+// rows — no small centered pills where a mis-tap folds your hand.
 const styles = StyleSheet.create({
-  bar: { paddingHorizontal: 14, paddingVertical: 8, borderTopWidth: 1 },
-  row: { flexDirection: 'row', gap: 8 },
-  btn: { flex: 1, paddingVertical: 13, borderRadius: 8, alignItems: 'center' },
+  bar: { paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: 1 },
+  row: { flexDirection: 'row', gap: 10 },
+  btn: { flex: 1, minHeight: 48, paddingVertical: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   btnOutline: { backgroundColor: 'transparent', borderWidth: 1 },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
-  straddleBtn: { marginTop: 8, paddingVertical: 8, borderRadius: 8, borderWidth: 1, alignItems: 'center' },
-  straddleText: { fontWeight: '600', fontSize: 13 },
+  btnDisabled: { opacity: 0.5 },
+  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
+  straddleBtn: { marginTop: 10, minHeight: 44, paddingVertical: 10, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  straddleText: { fontWeight: '600', fontSize: 14 },
   raiseAmount: { fontSize: 32, fontWeight: '700', textAlign: 'center' },
-  raiseRange: { fontSize: 12, textAlign: 'center', marginTop: 2, marginBottom: 4 },
-  slider: { width: '100%', height: 36 },
-  quickRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
-  quickBtn: { flex: 1, paddingVertical: 10, borderRadius: 8, borderWidth: 1, alignItems: 'center' },
-  quickBtnText: { fontWeight: '600', fontSize: 13 },
-  raiseBtnRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 },
-  cancelBtn: { paddingVertical: 10, paddingHorizontal: 8 },
+  raiseRange: { fontSize: 12, textAlign: 'center', marginTop: 2, marginBottom: 6 },
+  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  slider: { flex: 1, height: 44 },
+  stepBtn: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  stepBtnText: { fontSize: 22, fontWeight: '700', lineHeight: 24 },
+  quickRow: { flexDirection: 'row', gap: 10, marginTop: 6, flexWrap: 'wrap' },
+  quickBtn: { flexGrow: 1, flexBasis: '22%', minHeight: 44, paddingVertical: 11, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  quickBtnText: { fontWeight: '600', fontSize: 14 },
+  raiseBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
+  cancelBtn: { minHeight: 48, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
   cancelText: { fontSize: 15 },
-  confirmRaiseBtn: { paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8 },
-  confirmRaiseText: { fontWeight: '700' },
+  // Confirm grows to fill the row: committing the raise is the dominant action here, and a wide target beats a
+  // small right-aligned pill when the phone's lying flat on the table.
+  confirmRaiseBtn: { flex: 1, minHeight: 48, paddingVertical: 13, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  confirmRaiseText: { fontWeight: '700', fontSize: 16 },
 });

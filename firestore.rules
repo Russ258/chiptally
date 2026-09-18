@@ -41,11 +41,15 @@ service cloud.firestore {
       // transaction before assigning that seatIndex to a player doc, so two people claiming the same empty seat at
       // the same instant can't both win. leaveGame() deletes it to free the seat. Never read for gameplay logic —
       // players/{id}.seatIndex remains the actual source of truth for turn order and rendering.
+      // Update is allowed under the same trust model as create/delete (self or host) rather than left at `if false`
+      // because swapSeats() needs it: a true swap deletes+recreates BOTH seats' lock docs in one transaction, and
+      // Firestore classifies a set() on a doc that already existed before the transaction as an update, not a
+      // create, even if a delete() on that same doc was also queued earlier in the same transaction.
       match /seats/{seatIndex} {
         allow read: if isSignedIn();
         allow create: if isSignedIn() && (request.resource.data.uid == request.auth.uid || isHost(gameCode));
         allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isHost(gameCode));
-        allow update: if false;
+        allow update: if isSignedIn() && (resource.data.uid == request.auth.uid || isHost(gameCode));
       }
 
       match /players/{playerId} {
