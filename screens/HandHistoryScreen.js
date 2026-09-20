@@ -3,7 +3,9 @@ import { View, Text, StyleSheet, FlatList } from 'react-native';
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useTheme } from '../contexts/ThemeContext';
-import { groupActionsByHand, formatActionLine, getBiggestPot } from '../lib/handHistory';
+import {
+  groupActionsByHand, formatActionLine, getBiggestPot, sortActionLog, excludeUndoneActions,
+} from '../lib/handHistory';
 import { monoFont, displayFont } from '../theme/fonts';
 
 export default function HandHistoryScreen({ route }) {
@@ -15,7 +17,10 @@ export default function HandHistoryScreen({ route }) {
   useEffect(() => {
     const q = query(collection(db, 'games', gameCode, 'actions'), orderBy('createdAt', 'asc'));
     const unsub = onSnapshot(q, (snap) => {
-      setActions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      // The query's orderBy gets the coarse ordering; sortActionLog fixes what it can't — same-commit ties and
+      // not-yet-acked writes whose createdAt is still null locally. excludeUndoneActions then hides anything the
+      // host has taken back, so the history reads as what actually happened at the table.
+      setActions(excludeUndoneActions(sortActionLog(snap.docs.map((d) => ({ id: d.id, ...d.data() })))));
     });
     return unsub;
   }, [gameCode]);

@@ -63,6 +63,7 @@ export default function LobbyScreen({ route, navigation }) {
   // A player who left mid-session (or was reset for some other reason) keeps their frozen stack on their doc —
   // rejoining shouldn't force a fresh buy-in on top of chips they never cashed out.
   const hasBankedStack = (me?.stack || 0) > 0;
+  const isSeated = me?.seatIndex !== null && me?.seatIndex !== undefined;
 
   // Opens the claim-seat modal for an empty seat, defaulting the buy-in to the game's configured default (or to
   // 0 if the player already has banked chips to sit back down with).
@@ -237,23 +238,38 @@ export default function LobbyScreen({ route, navigation }) {
     );
   };
 
+  // The code/QR block scrolls WITH the seat list rather than sitting above it as a fixed band. As a fixed band
+  // it plus the buttons below consumed the entire viewport on anything short (a phone held landscape, a small
+  // tablet split view) and squeezed the seat list down to literally zero height — every seat still in the tree,
+  // none of them reachable, no scrollbar to reveal them. Inside the list, the same content just scrolls away.
+  const listHeader = (
+    <View style={styles.header}>
+      <Text style={[styles.codeLabel, { color: theme.textSecondary }]}>Game code</Text>
+      <Text style={[styles.code, { color: theme.accent }]}>{gameCode}</Text>
+      <Text style={[styles.blinds, { color: theme.textSecondary, fontFamily: monoFont }]}>
+        Blinds ${game.smallBlind}/${game.bigBlind}{game.straddleEnabled ? ` · Straddle $${game.straddleAmount}` : ''}
+      </Text>
+      <View style={[styles.qrWrap, { backgroundColor: '#FFFFFF' }]}>
+        <QRCode value={gameCode} size={84} />
+      </View>
+      {!isSeated && (
+        // The host lands here having just typed their own name and can still miss that creating a table doesn't
+        // seat you at it — the screen otherwise looks identical whether you're in the game or only watching it.
+        <Text style={[styles.notSeated, { color: theme.badgeBB }]}>
+          You're not seated yet — tap "Sit here" on a seat below to join the game.
+        </Text>
+      )}
+    </View>
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <View style={styles.header}>
-        <Text style={[styles.codeLabel, { color: theme.textSecondary }]}>Game code</Text>
-        <Text style={[styles.code, { color: theme.accent }]}>{gameCode}</Text>
-        <Text style={[styles.blinds, { color: theme.textSecondary, fontFamily: monoFont }]}>
-          Blinds ${game.smallBlind}/${game.bigBlind}{game.straddleEnabled ? ` · Straddle $${game.straddleAmount}` : ''}
-        </Text>
-        <View style={[styles.qrWrap, { backgroundColor: '#FFFFFF' }]}>
-          <QRCode value={gameCode} size={84} />
-        </View>
-      </View>
-
       <FlatList
+        style={styles.listFlex}
         data={seats}
         keyExtractor={(i) => String(i)}
         renderItem={renderSeat}
+        ListHeaderComponent={listHeader}
         contentContainerStyle={styles.list}
       />
 
@@ -341,12 +357,16 @@ export default function LobbyScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   info: { textAlign: 'center', marginTop: 40 },
+  listFlex: { flex: 1 },
   header: { padding: 20, alignItems: 'center' },
+  notSeated: { fontSize: 12, textAlign: 'center', marginTop: 14, lineHeight: 17, fontWeight: '600' },
   codeLabel: { fontSize: 12 },
   code: { fontSize: 34, fontWeight: '700', letterSpacing: 6 },
   blinds: { fontSize: 13, marginTop: 4 },
   qrWrap: { marginTop: 14, padding: 10, borderRadius: 10 },
-  list: { paddingHorizontal: 16, paddingBottom: 16 },
+  // Bottom padding clears the Rearrange/Start buttons that float below the list — without it the last seat card
+  // was sliced in half by the button row with no way to scroll further.
+  list: { paddingHorizontal: 16, paddingBottom: 28 },
   seatCard: {
     borderRadius: 10, borderWidth: 1, padding: 14, marginBottom: 10,
     shadowOffset: { width: 0, height: 2 }, shadowOpacity: 1, shadowRadius: 4, elevation: 2,

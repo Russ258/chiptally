@@ -197,10 +197,15 @@ export default function GameTableScreen({ route, navigation }) {
   const seatedIds = useMemo(() => seatedPlayers.map((p) => p.id), [seatedPlayers]);
   const occupantOf = (seatIndex) => players.find((p) => p.seatIndex === seatIndex);
 
-  // The chip leader crown only makes sense once there's more than one active player and stacks have actually diverged.
-  const activeStacks = seatedPlayers.filter((p) => p.isActive).map((p) => p.stack);
+  // The chip leader crown only makes sense once there's more than one active player and stacks have actually
+  // diverged. On a tie the badge goes to exactly one seat (lowest seat index, arbitrary but stable) rather than
+  // to everyone level at the top — two or three seats all captioned "LEAD" says nobody is leading.
+  const activePlayers = seatedPlayers.filter((p) => p.isActive);
+  const activeStacks = activePlayers.map((p) => p.stack);
   const stacksVary = activeStacks.length > 1 && activeStacks.some((s) => s !== activeStacks[0]);
-  const chipLeaderStack = stacksVary ? Math.max(...activeStacks) : null;
+  const chipLeaderId = stacksVary
+    ? activePlayers.reduce((best, p) => (p.stack > best.stack ? p : best), activePlayers[0]).id
+    : null;
 
   if (!game) {
     return (
@@ -247,6 +252,33 @@ export default function GameTableScreen({ route, navigation }) {
   const betweenHands = game.currentTurnSeatIndex === null && !game.currentStreet;
   const canAdvanceStreet = game.currentTurnSeatIndex === null && !!game.currentStreet && game.currentStreet !== 'river';
   const canAwardPot = game.currentTurnSeatIndex === null && game.currentStreet === 'river' && game.pot > 0;
+
+  // Everyone left in the hand is all-in (or all but one is), so no further betting can happen — advanceStreet
+  // already runs straight through to the river in a single transaction when this is true. The button was still
+  // labelled "Next Street", which reads like another betting round is coming; it's really just dealing the rest
+  // of the board out to a showdown.
+  const liveInHand = seatedPlayers.filter((p) => p.isActive && !p.isFolded);
+  const noMoreBettingPossible = !!game.currentStreet && liveInHand.filter((p) => !p.isAllIn).length <= 1;
+
+  // What a player who can't act right now is actually waiting on. Without this the action bar simply vanished
+  // and the screen sat there with no explanation — fine for the host, who has the buttons, but everyone else
+  // just saw a table that had stopped responding.
+  const hostHasControls = isHost && (betweenHands || canAdvanceStreet || canAwardPot);
+  let waitingMessage = null;
+  if (!actingPlayer && !hostHasControls && game.status === 'active') {
+    if (turnPlayer) waitingMessage = `Waiting for ${turnPlayer.displayName}…`;
+    else if (canAwardPot) waitingMessage = 'Showdown — waiting for the host to award the pot';
+    else if (canAdvanceStreet) {
+      waitingMessage = noMoreBettingPossible
+        ? 'All-in — waiting for the host to run out the board'
+        : 'Betting complete — waiting for the host to deal the next street';
+    } else if (betweenHands) {
+      // game.onBreak read directly: the `onBreak` const below this block hasn't been initialised yet.
+      waitingMessage = game.onBreak
+        ? 'On break — waiting for the host to resume'
+        : 'Waiting for the host to deal the next hand';
+    }
+  }
 
   const emptySeats = Array.from({ length: game.seatCount }, (_, i) => i).filter((i) => !occupantOf(i));
   const canJoinSeat = !!me && me.seatIndex === null && betweenHands;
@@ -396,7 +428,7 @@ export default function GameTableScreen({ route, navigation }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Text style={[styles.headerText, { color: theme.textSecondary, fontFamily: monoFont }]}>
+        <Text style={[styles.headerText, { color: theme.text, fontFamily: monoFont }]}>
           #{gameCode} · Hand {game.currentHandNumber} · ${game.smallBlind}/${game.bigBlind}
           {sessionElapsedMs > 60000 ? ` · ${formatElapsed(sessionElapsedMs)}` : ''}
           {handsPerHour !== null ? ` · ${handsPerHour}/hr` : ''}
@@ -497,7 +529,7 @@ export default function GameTableScreen({ route, navigation }) {
                 isBB={game.bbSeatIndex === p.seatIndex}
                 isTurn={game.currentTurnSeatIndex === p.seatIndex}
                 isMe={p.id === user.uid}
-                isChipLeader={chipLeaderStack !== null && p.isActive && p.stack === chipLeaderStack}
+                isChipLeader={p.id === chipLeaderId}
                 isLastAggressor={game.lastAggressorSeatIndex === p.seatIndex}
                 scale={effectiveSeatScale}
                 toCall={seatToCall}
@@ -539,10 +571,19 @@ export default function GameTableScreen({ route, navigation }) {
       )}
 
       {isHost && canAdvanceStreet && (
-        <View style={styles.hostRow}>
-          <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleNextStreet} disabled={busy}>
-            <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Next Street</Text>
-          </TouchableOpacity>
+        <View style={styles.hostCol}>
+          <View style={styles.hostRow}>
+            <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleNextStreet} disabled={busy}>
+              <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>
+                {noMoreBettingPossible ? 'Run It Out' : 'Next Street'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          {noMoreBettingPossible && (
+            <Text style={[styles.hostHint, { color: theme.textSecondary }]}>
+              Everyone's all-in — this deals the rest of the board straight to showdown.
+            </Text>
+          )}
         </View>
       )}
 
@@ -551,6 +592,14 @@ export default function GameTableScreen({ route, navigation }) {
           <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={() => setAwardModalVisible(true)} disabled={busy}>
             <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Award Pot</Text>
           </TouchableOpacity>
+        </View>
+      )}
+
+      {!!waitingMessage && (
+        <View style={[styles.waitingBar, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
+          <Text style={[styles.waitingText, { color: theme.textSecondary, fontFamily: displayFont, fontWeight: 'normal' }]}>
+            {waitingMessage}
+          </Text>
         </View>
       )}
 
@@ -714,7 +763,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     paddingHorizontal: 14, paddingVertical: 6, borderBottomWidth: 1,
   },
-  headerText: { fontSize: 12 },
+  // Bumped from 12pt/secondary: this one line carries the game code, hand number and the stakes everyone is
+  // playing for, read across a lit table at arm's length. It was the smallest, faintest text on the screen.
+  headerText: { fontSize: 13, letterSpacing: 0.2 },
+  hostCol: { alignItems: 'center' },
+  hostHint: { fontSize: 11, textAlign: 'center', marginBottom: 8, paddingHorizontal: 20 },
+  waitingBar: { borderTopWidth: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 12 },
+  waitingText: { fontSize: 14, textAlign: 'center' },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   rebuyLink: { fontSize: 13, fontWeight: '600' },
   rebuyRequestsBadge: {

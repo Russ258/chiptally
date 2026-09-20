@@ -1,12 +1,33 @@
 import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { StatusBar, ActivityIndicator, View, Text } from 'react-native';
+import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { useFonts, PlayfairDisplay_700Bold, PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import AppNavigator from './navigation/AppNavigator';
 import ErrorBoundary from './components/ErrorBoundary';
 import { isFirebaseConfigured } from './firebase';
+import { displayFont } from './theme/fonts';
+
+// URL <-> screen mapping. Without it React Navigation's web build serves every screen from "/", so a refresh or a
+// shared link dumped the player back on Home and lost the game they were in — noticeable because the table is a
+// screen people leave open for hours. The game code travels as a path segment (/table/SVEM) rather than a query
+// string so the links read the way the game code is spoken out loud.
+const linking = {
+  prefixes: ['chiptally://', ...(Platform.OS === 'web' ? [] : ['https://chiptally.app'])],
+  config: {
+    screens: {
+      Home: '',
+      Lobby: 'lobby/:gameCode',
+      GameTable: 'table/:gameCode',
+      Settlement: 'settlement/:gameCode',
+      HandHistory: 'history/:gameCode',
+      Profile: 'profile',
+      Friends: 'friends',
+      Leaderboard: 'leaderboard',
+    },
+  },
+};
 
 // Shown instead of the app on a fresh clone, before real Firebase credentials have been filled into .env.
 function FirebaseNotConfigured() {
@@ -21,9 +42,36 @@ function FirebaseNotConfigured() {
   );
 }
 
+// Shown when anonymous sign-in failed, so the app can't produce a uid. Every screen past this point reads
+// user.uid unconditionally, so this is the one place that has to hold the line — entering the app without a
+// signed-in user is what used to crash it. Offers a retry rather than a dead end.
+function SignInFailed() {
+  const { theme } = useTheme();
+  const { authError, retrySignIn } = useAuth();
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.background, padding: 24 }}>
+      <Text style={{ color: theme.text, fontSize: 18, fontFamily: displayFont, marginBottom: 10, textAlign: 'center' }}>
+        Couldn't connect
+      </Text>
+      <Text style={{ color: theme.textSecondary, fontSize: 14, textAlign: 'center', marginBottom: 22 }}>
+        ChipTally needs a connection to start a session. Check your network and try again.
+      </Text>
+      <TouchableOpacity
+        onPress={retrySignIn}
+        style={{ backgroundColor: theme.accent, minHeight: 48, paddingHorizontal: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Text style={{ color: theme.accentText, fontSize: 15, fontWeight: '600', fontFamily: displayFont }}>Try Again</Text>
+      </TouchableOpacity>
+      {!!authError?.code && (
+        <Text style={{ color: theme.textSecondary, fontSize: 11, marginTop: 18 }}>{authError.code}</Text>
+      )}
+    </View>
+  );
+}
+
 // Renders a loading spinner until anonymous auth resolves, then shows the app's navigator.
 function Main() {
-  const { loading } = useAuth();
+  const { user, loading, authError } = useAuth();
   const { theme, isDark } = useTheme();
 
   if (loading) {
@@ -34,10 +82,14 @@ function Main() {
     );
   }
 
+  // Covers both a reported failure and the "not loading, still no user" case, so nothing downstream ever has to
+  // defend against a null user.
+  if (authError || !user) return <SignInFailed />;
+
   return (
     <>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <NavigationContainer>
+      <NavigationContainer linking={linking}>
         <AppNavigator />
       </NavigationContainer>
     </>

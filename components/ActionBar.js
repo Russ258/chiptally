@@ -24,6 +24,9 @@ export default function ActionBar({
 
   const currentBetToMatch = myStreetBet + toCall;
   const step = chipDenominations && chipDenominations.length > 0 ? chipDenominations[0] : 1;
+  // computeMinRaiseTotal caps the minimum at the player's own all-in total, so these being equal means the
+  // smallest legal raise IS their entire stack — there's no raise to dial in, only All-In.
+  const canRaise = maxRaiseTotal > minRaiseTotal;
 
   const openRaisePanel = () => {
     setRaiseValue(minRaiseTotal);
@@ -124,15 +127,22 @@ export default function ActionBar({
             </Text>
           </TouchableOpacity>
         )}
-        {maxRaiseTotal > minRaiseTotal && (
-          <TouchableOpacity
-            style={[styles.btn, styles.btnOutline, { borderColor: theme.accent }, busy && styles.btnDisabled]}
-            onPress={openRaisePanel}
-            disabled={busy}
-          >
-            <Text style={[styles.btnText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Raise</Text>
-          </TouchableOpacity>
-        )}
+        {/* A player whose whole stack is less than one legal min-raise can't raise — their only aggressive move
+            is All-In. The button used to disappear entirely at that moment, which looks like the app dropping a
+            control mid-hand; it stays put, greyed, and says why. */}
+        <TouchableOpacity
+          style={[
+            styles.btn, styles.btnOutline, { borderColor: theme.accent },
+            (busy || !canRaise) && styles.btnDisabled,
+          ]}
+          onPress={openRaisePanel}
+          disabled={busy || !canRaise}
+        >
+          <Text style={[styles.btnText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Raise</Text>
+          {!canRaise && (
+            <Text style={[styles.btnSubText, { color: theme.textSecondary }]}>all-in only</Text>
+          )}
+        </TouchableOpacity>
         <TouchableOpacity
           style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, busy && styles.btnDisabled]}
           onPress={onAllIn}
@@ -162,6 +172,7 @@ const styles = StyleSheet.create({
   btnOutline: { backgroundColor: 'transparent', borderWidth: 1 },
   btnDisabled: { opacity: 0.5 },
   btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
+  btnSubText: { fontSize: 10, fontWeight: '600', marginTop: 1 },
   straddleBtn: { marginTop: 10, minHeight: 44, paddingVertical: 10, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   straddleText: { fontWeight: '600', fontSize: 14 },
   raiseAmount: { fontSize: 32, fontWeight: '700', textAlign: 'center' },

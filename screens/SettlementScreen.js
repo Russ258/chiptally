@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { calcSettlement } from '../lib/settlement';
 import { recordSessionResult } from '../lib/leaderboard';
 import { listMyFriendships, sendFriendRequest } from '../lib/friendships';
+import { sortActionLog, excludeUndoneActions } from '../lib/handHistory';
 import {
   computeHeadToHead, computeWinRatePostflop, computeSessionAwards, computeVpipPfr, computeShowdownWinRate,
 } from '../lib/sessionStats';
@@ -18,6 +19,7 @@ export default function SettlementScreen({ route, navigation }) {
   const { user } = useAuth();
   const [game, setGame] = useState(null);
   const [players, setPlayers] = useState([]);
+  const [playersConfirmed, setPlayersConfirmed] = useState(false);
   const [connectedUids, setConnectedUids] = useState(new Set());
   const [addableAccounts, setAddableAccounts] = useState(new Set());
   const [sentRequests, setSentRequests] = useState(new Set());
@@ -37,6 +39,11 @@ export default function SettlementScreen({ route, navigation }) {
   useEffect(() => {
     const unsub = onSnapshot(collection(db, 'games', gameCode, 'players'), (snap) => {
       setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      // Firestore serves the first emission from the local cache when it has one, and a cached read can predate
+      // the final pot award. Everything on this screen is money, and recordSessionResult() writes a permanent,
+      // idempotent lifetime-net row from it — one that can never be corrected once written — so that write waits
+      // for a snapshot the server has actually confirmed, with no local writes still in flight.
+      if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) setPlayersConfirmed(true);
     });
     return unsub;
   }, [gameCode]);
@@ -50,7 +57,10 @@ export default function SettlementScreen({ route, navigation }) {
       try {
         const q = query(collection(db, 'games', gameCode, 'actions'), orderBy('createdAt', 'asc'));
         const snap = await getDocs(q);
-        setActions(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        // Same-commit entries tie on createdAt, so sortActionLog applies the seq tiebreaker — computeVpipPfr
+        // reads each player's FIRST preflop action per hand, which is only meaningful on a correctly ordered log.
+        // excludeUndoneActions then drops anything the host took back, so an undone fold can't score.
+        setActions(excludeUndoneActions(sortActionLog(snap.docs.map((d) => ({ id: d.id, ...d.data() })))));
       } catch (e) {
         console.warn('[chiptally] failed to load session stats', e);
       }
@@ -62,14 +72,14 @@ export default function SettlementScreen({ route, navigation }) {
 
   const headToHead = actions.length > 0 ? computeHeadToHead(actions, players) : [];
   const winRatePostflop = actions.length > 0 ? computeWinRatePostflop(actions, players) : [];
-  const sessionAwards = actions.length > 0 ? computeSessionAwards(actions, players) : null;
+  const sessionAwards = actions.length > 0 ? computeSessionAwards(actions) : null;
   const vpipPfr = actions.length > 0 ? computeVpipPfr(actions) : [];
   const showdownWinRate = actions.length > 0 ? computeShowdownWinRate(actions, players) : [];
 
   // Records this device's own result exactly once per session (idempotent server-side too, this ref just
   // avoids a redundant transaction call on every re-render).
   useEffect(() => {
-    if (recordedRef.current || !user || players.length === 0) return;
+    if (recordedRef.current || !user || players.length === 0 || !playersConfirmed) return;
     const me = players.find((p) => p.id === user.uid);
     if (!me) return;
     recordedRef.current = true;
@@ -78,7 +88,7 @@ export default function SettlementScreen({ route, navigation }) {
       totalBuyIn: me.totalBuyIn,
       finalStack: me.stack,
     }).catch((e) => console.warn('[chiptally] failed to record session result', e));
-  }, [players, user, gameCode]);
+  }, [players, playersConfirmed, user, gameCode]);
 
   // Figures out who's already connected (any status) and who else at this table could be added as a friend —
   // real accounts only, one shared friendships query instead of a point-read per other player.
@@ -252,7 +262,7 @@ export default function SettlementScreen({ route, navigation }) {
                     const vpipPct = Math.round(v.vpip * 100);
                     const pfrPct = Math.round(v.pfr * 100);
                     return (
-                      <View key={v.seatIndex} style={[styles.statRow, { backgroundColor: theme.surfaceAlt }]}>
+                      <View key={v.playerId} style={[styles.statRow, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={styles.statRowTop}>
                           <Text style={[styles.statRowName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]} numberOfLines={1}>{v.displayName}</Text>
                           <Text style={[styles.statRowPct, { color: theme.accent, fontFamily: monoFont }]}>{vpipPct}% / {pfrPct}%</Text>
@@ -278,7 +288,7 @@ export default function SettlementScreen({ route, navigation }) {
                   {showdownWinRate.map((s) => {
                     const pct = Math.round(s.winRate * 100);
                     return (
-                      <View key={s.seatIndex} style={[styles.statRow, { backgroundColor: theme.surfaceAlt }]}>
+                      <View key={s.playerId} style={[styles.statRow, { backgroundColor: theme.surfaceAlt }]}>
                         <View style={styles.statRowTop}>
                           <Text style={[styles.statRowName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]} numberOfLines={1}>{s.displayName}</Text>
                           <Text style={[styles.statRowPct, { color: theme.accent, fontFamily: monoFont }]}>{pct}%</Text>
@@ -318,7 +328,7 @@ export default function SettlementScreen({ route, navigation }) {
                 <View style={styles.statsSection}>
                   <Text style={[styles.statsSectionTitle, { color: theme.textSecondary }]}>Head-to-Head</Text>
                   {headToHead.map((h) => (
-                    <View key={`${h.seatA}-${h.seatB}`} style={[styles.h2hRow, { backgroundColor: theme.surfaceAlt }]}>
+                    <View key={`${h.playerA}-${h.playerB}`} style={[styles.h2hRow, { backgroundColor: theme.surfaceAlt }]}>
                       <Text style={[styles.h2hName, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]} numberOfLines={1}>{h.nameA}</Text>
                       <Text style={[styles.h2hScore, { color: theme.accent, fontFamily: monoFont }]}>{h.aWins} – {h.bWins}</Text>
                       <Text style={[styles.h2hName, styles.h2hNameRight, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]} numberOfLines={1}>{h.nameB}</Text>

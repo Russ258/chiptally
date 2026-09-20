@@ -6,6 +6,24 @@ import { monoFont, displayFont } from '../theme/fonts';
 
 const LAYER_LABELS = ['Main Pot', 'Side Pot 1', 'Side Pot 2', 'Side Pot 3', 'Side Pot 4'];
 
+// One plain-English sentence explaining why a hand split into more than one pot: whoever couldn't cover the full
+// betting is only eligible for the money up to what they actually put in. Names the players who are shut out of
+// the later pots, since "who can win which pot" is the only thing the host has to get right here.
+function shortStackNote(sidePots, players) {
+  const mainPot = sidePots[0];
+  const nameFor = (seatIndex) => players.find((p) => p.seatIndex === seatIndex)?.displayName || `Seat ${seatIndex + 1}`;
+  const lastLayer = sidePots[sidePots.length - 1];
+  const cappedSeats = (mainPot.eligibleSeatIndices || [])
+    .filter((s) => !(lastLayer.eligibleSeatIndices || []).includes(s));
+  if (cappedSeats.length === 0) {
+    return 'Someone was all-in for less than the full betting, so the pot splits. Pick the winner of each pot.';
+  }
+  const names = cappedSeats.map(nameFor).join(' and ');
+  const verb = cappedSeats.length === 1 ? 'was' : 'were';
+  return `${names} ${verb} all-in for less than the full betting, so only the Main Pot ($${mainPot.amount}) `
+    + 'includes them. Pick the winner of each pot.';
+}
+
 // Modal for the host to declare the pot winner(s) at showdown. Almost always there's just one pot layer (rendered
 // exactly like a plain "who won?" picker); when someone went all-in for less than a full call this hand, the pot
 // splits into a main pot plus one or more side pots, each with its own narrower eligible-winner list, and the host
@@ -64,6 +82,15 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
           <Text style={[styles.title, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>
             Award Pot (<Text style={{ fontFamily: monoFont }}>${pot}</Text>)
           </Text>
+
+          {sidePots.length > 1 && (
+            // Most hosts meet a side pot for the first time mid-game with cash on the table, and the modal
+            // otherwise just presents two pots with different names in each list and no reason why. Naming the
+            // short stack and the amount they were all-in for is the whole explanation.
+            <Text style={[styles.sidePotExplainer, { color: theme.textSecondary }]}>
+              {shortStackNote(sidePots, players)}
+            </Text>
+          )}
 
           <ScrollView style={styles.scrollArea}>
             {sidePots.map((sidePot, layerIndex) => {
@@ -161,6 +188,7 @@ const styles = StyleSheet.create({
   modal: { borderRadius: 10, padding: 22, maxHeight: '92%' },
   scrollArea: { flexGrow: 0, flexShrink: 1 },
   title: { fontSize: 19, fontWeight: '700', marginBottom: 4 },
+  sidePotExplainer: { fontSize: 12, lineHeight: 17, marginBottom: 12 },
   subtitle: { fontSize: 14, marginBottom: 12 },
   layerBlock: { marginBottom: 16 },
   layerTitle: { fontSize: 13, fontWeight: '700', marginBottom: 2 },

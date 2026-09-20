@@ -100,8 +100,11 @@ export default function Seat({
           </>
         )}
         {showToCall && (
+          // A short stack can't be asked for more than they have. The tag used to print the full amount owed
+          // ("to call $52") right while the action bar offered "Call $18", which reads like the app disagreeing
+          // with itself over a real number. Show what they'd actually put in, and say it's their whole stack.
           <Text style={[styles.toCallTag, { color: theme.textSecondary, fontFamily: monoFont, fontSize: 9 * scale }]}>
-            to call ${toCall}
+            {toCall >= player.stack ? `to call $${player.stack} (all-in)` : `to call $${toCall}`}
           </Text>
         )}
         {isTurn && (
@@ -138,9 +141,12 @@ const styles = StyleSheet.create({
   },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   badge: { fontWeight: '700' },
+  // Anchored under the avatar rather than off its top-right corner, where it sat on top of the first characters
+  // of the player's name — the two are the same size and the badge won every time, so the chip leader was the
+  // one player whose name you couldn't read.
   leadBadge: {
-    position: 'absolute', top: -6, right: -10, fontWeight: '700', borderWidth: 1, borderRadius: 3,
-    paddingHorizontal: 3, paddingVertical: 1,
+    marginTop: 3, alignSelf: 'center', fontWeight: '700', borderWidth: 1, borderRadius: 3,
+    paddingHorizontal: 3, paddingVertical: 1, overflow: 'hidden',
   },
   avatar: { alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#FFFFFF', fontWeight: '700' },

@@ -6,6 +6,7 @@ import { doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firest
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { saveProfile } from '../lib/profile';
 import { useTheme } from '../contexts/ThemeContext';
 import { generateUniqueGameCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
@@ -19,7 +20,7 @@ import SuitsLogo from '../components/SuitsLogo';
 const INTRO_DISMISSED_KEY = 'chiptally:introDismissed';
 
 export default function HomeScreen({ navigation }) {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { theme } = useTheme();
   const [mode, setMode] = useState('idle'); // 'idle' | 'create' | 'join'
   const [showIntro, setShowIntro] = useState(false);
@@ -36,6 +37,11 @@ export default function HomeScreen({ navigation }) {
   };
 
   const [hostName, setHostName] = useState(user?.displayName || '');
+  // Table size is a real setting now rather than always 9. Seats are anchored to their fixed seat number on the
+  // table view (deliberately — so nobody's card jumps around the ring when someone joins or leaves), which meant
+  // a 3-player kitchen-table game was drawn as 3 occupied chairs on a 9-seat oval with most of the felt empty.
+  // Letting the host say "we're 4 tonight" fixes the empty table at the source, without seats ever moving.
+  const [seatCount, setSeatCount] = useState(DEFAULT_SEAT_COUNT);
   const [smallBlind, setSmallBlind] = useState(String(DEFAULT_SMALL_BLIND));
   const [bigBlind, setBigBlind] = useState(String(DEFAULT_BIG_BLIND));
   const [buyIn, setBuyIn] = useState(String(DEFAULT_BUY_IN));
@@ -49,6 +55,21 @@ export default function HomeScreen({ navigation }) {
   const [joinCode, setJoinCode] = useState('');
   const [joinName, setJoinName] = useState(user?.displayName || '');
   const [joining, setJoining] = useState(false);
+
+  // Copies the name the player just typed into their Auth profile, but only if they don't have one yet. The name
+  // typed here used to live solely on the per-game player doc, so someone who'd played all night still showed a
+  // blank "?" avatar in the header and a meaningless "P" placeholder on the Profile screen — the app already
+  // knew their name and just wasn't using it. Never overwrites a name they set deliberately in Profile, and
+  // never blocks entering the game: a failure here is cosmetic.
+  const adoptNameIfUnset = async (name) => {
+    if (!name || user?.displayName) return;
+    try {
+      await saveProfile({ displayName: name, photoURL: user?.photoURL || null });
+      await refreshUser();
+    } catch (e) {
+      console.warn('[chiptally] could not save display name to profile', e);
+    }
+  };
 
   // Validates and creates a new game doc plus the host's own player doc, then navigates into the Lobby.
   const createGame = async () => {
@@ -84,7 +105,7 @@ export default function HomeScreen({ navigation }) {
       await setDoc(doc(db, 'games', code), {
         hostUid: user.uid,
         status: 'lobby',
-        seatCount: DEFAULT_SEAT_COUNT,
+        seatCount,
         smallBlind: sb,
         bigBlind: bb,
         defaultBuyIn: buyInAmt,
@@ -105,6 +126,7 @@ export default function HomeScreen({ navigation }) {
         updatedAt: serverTimestamp(),
       });
       await setDoc(doc(db, 'games', code, 'players', user.uid), buildPlayerDoc(hostName.trim(), { photoURL: user.photoURL || null }));
+      await adoptNameIfUnset(hostName.trim());
       navigation.navigate('Lobby', { gameCode: code });
     } catch (e) {
       Alert.alert('Error', e.message);
@@ -145,6 +167,7 @@ export default function HomeScreen({ navigation }) {
         // used to be silently dropped — the old doc's name just stuck around forever.
         await updateDoc(playerRef, { displayName: trimmedName });
       }
+      await adoptNameIfUnset(trimmedName);
       navigation.navigate('Lobby', { gameCode: code });
     } catch (e) {
       Alert.alert('Error', e.message);
@@ -215,6 +238,35 @@ export default function HomeScreen({ navigation }) {
                 />
               </View>
             </View>
+
+            <Text style={[styles.label, { color: theme.textSecondary }]}>Seats at the table</Text>
+            <View style={styles.seatCountRow}>
+              {[2, 3, 4, 5, 6, 7, 8, 9].map((n) => {
+                const active = seatCount === n;
+                return (
+                  <TouchableOpacity
+                    key={n}
+                    onPress={() => setSeatCount(n)}
+                    style={[
+                      styles.seatCountChip,
+                      { borderColor: theme.border, backgroundColor: theme.inputBg },
+                      active && { backgroundColor: theme.accent, borderColor: theme.accent },
+                    ]}
+                  >
+                    <Text style={[
+                      styles.seatCountText,
+                      { color: active ? theme.accentText : theme.text, fontFamily: monoFont },
+                    ]}
+                    >
+                      {n}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={[styles.hint, { color: theme.textSecondary }]}>
+              How many chairs the table has. Pick your actual player count so the table isn't mostly empty seats.
+            </Text>
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>Default buy-in ($)</Text>
             <TextInput
@@ -305,6 +357,14 @@ const styles = StyleSheet.create({
     height: 46, borderRadius: 6, paddingHorizontal: 14, fontSize: 15, borderWidth: 1,
   },
   codeInput: { letterSpacing: 4, fontWeight: '600' },
+  seatCountRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  // 44pt targets: this is a one-tap-per-game setting, but it sits next to number-pad fields and shouldn't be
+  // the one fiddly control on the form.
+  seatCountChip: {
+    minWidth: 44, minHeight: 44, borderRadius: 8, borderWidth: 1,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  seatCountText: { fontSize: 15, fontWeight: '700' },
   row: { flexDirection: 'row', gap: 12 },
   rowItem: { flex: 1 },
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 },

@@ -32,7 +32,12 @@ service cloud.firestore {
       // In-game state (turn/pot/street) is advanced by whichever seated member is acting, or by the host for host-only
       // controls. Ending the session is only allowed from a between-hands state, so a mid-hand pot can't be silently
       // dropped from settlement math.
+      // hostUid is pinned to whatever create set it to. Every other field on this doc is writable by any seated
+      // member (submitAction/advanceStreet run as whoever is acting, not as the host), and without this clause
+      // that includes hostUid itself — any player at the table could promote themselves to host mid-session and
+      // take over Deal/Award Pot/Undo/End Session, the controls that decide what everyone gets paid.
       allow update: if (isHost(gameCode) || isMember(gameCode))
+        && request.resource.data.hostUid == resource.data.hostUid
         && (request.resource.data.status != 'complete'
             || (resource.data.currentTurnSeatIndex == null && resource.data.pot == 0));
       allow delete: if false;
@@ -108,7 +113,13 @@ service cloud.firestore {
     // 'pending' (only the non-requester may accept it); delete is how both decline and unfriend work, freeing
     // the deterministic id for a clean future request between the same pair.
     match /friendships/{friendshipId} {
-      allow read: if isSignedIn() && request.auth.uid in resource.data.members;
+      // `resource` is null when the requested document doesn't exist, and reaching into `resource.data` on null is
+      // an evaluation error that denies the read outright. Without the null guard, sendFriendRequest()'s
+      // "does a relationship already exist?" getDoc() — which by definition targets a doc that usually does NOT
+      // exist yet — failed with permission-denied before it could ever reach the setDoc, so a first friend request
+      // between any two people could never be sent. A miss still returns nothing; only existence is observable,
+      // and only to someone who already knows both uids (the doc id is the two sorted uids).
+      allow read: if isSignedIn() && (resource == null || request.auth.uid in resource.data.members);
 
       allow create: if isSignedIn()
         && request.auth.uid in request.resource.data.members

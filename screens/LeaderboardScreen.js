@@ -10,6 +10,7 @@ export default function LeaderboardScreen({ navigation }) {
   const { theme } = useTheme();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!user || user.isAnonymous) {
@@ -18,6 +19,12 @@ export default function LeaderboardScreen({ navigation }) {
     }
     fetchFriendsLeaderboard(user.uid)
       .then(setEntries)
+      // Without this the rejection became an unhandled promise rejection and the screen quietly rendered the
+      // "No friends yet" empty state, which reads as "you have no friends" rather than "this didn't load".
+      .catch((e) => {
+        console.warn('[chiptally] failed to load leaderboard', e);
+        setError(true);
+      })
       .finally(() => setLoading(false));
   }, [user]);
 
@@ -41,6 +48,17 @@ export default function LeaderboardScreen({ navigation }) {
     return (
       <View style={[styles.container, styles.centered, { backgroundColor: theme.background }]}>
         <Text style={{ color: theme.textSecondary }}>Loading…</Text>
+      </View>
+    );
+  }
+
+  if (error) {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: theme.background }]}>
+        <Text style={[styles.emptyTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>
+          Couldn't load the leaderboard
+        </Text>
+        <Text style={[styles.emptyHint, { color: theme.textSecondary }]}>Check your connection and try again.</Text>
       </View>
     );
   }
