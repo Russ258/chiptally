@@ -1,11 +1,15 @@
 import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
-import { useFonts, PlayfairDisplay_700Bold, PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display';
+import { useFonts } from 'expo-font';
+import { PlayfairDisplay_700Bold } from '@expo-google-fonts/playfair-display/700Bold';
+import { PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display/400Regular';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import AppNavigator from './navigation/AppNavigator';
 import ErrorBoundary from './components/ErrorBoundary';
+import { DialogProvider } from './contexts/DialogContext';
+import { DarkTheme } from './theme/colors';
 import { isFirebaseConfigured } from './firebase';
 import { displayFont } from './theme/fonts';
 
@@ -18,6 +22,7 @@ const linking = {
   config: {
     screens: {
       Home: '',
+      Join: 'join/:gameCode',
       Lobby: 'lobby/:gameCode',
       GameTable: 'table/:gameCode',
       Settlement: 'settlement/:gameCode',
@@ -89,7 +94,7 @@ function Main() {
   return (
     <>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <NavigationContainer linking={linking}>
+      <NavigationContainer key={user.uid} linking={linking}>
         <AppNavigator />
       </NavigationContainer>
     </>
@@ -97,18 +102,19 @@ function Main() {
 }
 
 export default function App() {
-  const [fontsLoaded] = useFonts({ PlayfairDisplay_700Bold, PlayfairDisplay_400Regular });
+  const [fontsLoaded, fontError] = useFonts({ PlayfairDisplay_700Bold, PlayfairDisplay_400Regular });
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !fontError) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0E0F12', alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator size="large" color="#5B7CFA" />
+      <View style={{ flex: 1, backgroundColor: DarkTheme.background, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color={DarkTheme.accent} />
       </View>
     );
   }
 
   return (
     <ThemeProvider>
+      <DialogProvider>
       <ErrorBoundary>
         {isFirebaseConfigured ? (
           <AuthProvider>
@@ -118,6 +124,7 @@ export default function App() {
           <FirebaseNotConfigured />
         )}
       </ErrorBoundary>
+      </DialogProvider>
     </ThemeProvider>
   );
 }

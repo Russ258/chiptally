@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, FlatList, TouchableOpacity, Image } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import LoadState from '../components/LoadState';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { displayFont, monoFont } from '../theme/fonts';
@@ -10,23 +12,26 @@ export default function LeaderboardScreen({ navigation }) {
   const { theme } = useTheme();
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!user || user.isAnonymous) {
       setLoading(false);
-      return;
+      return undefined;
     }
+    setLoading(true);
+    setError(null);
     fetchFriendsLeaderboard(user.uid)
       .then(setEntries)
       // Without this the rejection became an unhandled promise rejection and the screen quietly rendered the
       // "No friends yet" empty state, which reads as "you have no friends" rather than "this didn't load".
       .catch((e) => {
         console.warn('[chiptally] failed to load leaderboard', e);
-        setError(true);
+        setError(e);
       })
       .finally(() => setLoading(false));
-  }, [user]);
+  }, [user?.uid, user?.isAnonymous, attempt]));
 
   if (user?.isAnonymous) {
     return (
@@ -52,16 +57,7 @@ export default function LeaderboardScreen({ navigation }) {
     );
   }
 
-  if (error) {
-    return (
-      <View style={[styles.container, styles.centered, { backgroundColor: theme.background }]}>
-        <Text style={[styles.emptyTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>
-          Couldn't load the leaderboard
-        </Text>
-        <Text style={[styles.emptyHint, { color: theme.textSecondary }]}>Check your connection and try again.</Text>
-      </View>
-    );
-  }
+  if (error) return <LoadState error={error} onRetry={() => setAttempt((value) => value + 1)} />;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>

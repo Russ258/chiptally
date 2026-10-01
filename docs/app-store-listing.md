@@ -39,7 +39,6 @@ Live at **https://chiptally-9029e.web.app** — deployed via Firebase Hosting (`
 - **Screenshots**: show the actual seat/stack/settlement UI, not anything card- or casino-themed.
 - **Copy to avoid everywhere** (listing, keywords, in-app marketing): "bet," "wager," "cash out," "odds," "gambling." In-app poker terms like Raise/Call/All-In are fine — accurate poker terminology for bookkeeping, not marketing language.
 
-## Still open (tackle next)
+## Release status
 
-- Privacy policy — needs actual copy and a hosting location.
-- EAS Build setup — needs an Apple Developer account before we can configure it.
+The privacy policy source is in `hosting/index.html`, and EAS build channels are configured in `eas.json`. Verify current hosting and Apple Developer access before release. See `README.md` for native build setup and the coordinated Firestore/Storage rollout; these changes have not been deployed.

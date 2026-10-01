@@ -1,5 +1,6 @@
 export const LightTheme = {
   mode: 'light',
+  dialogOverlay: 'rgba(0,0,0,0.5)',
   background: '#F5F6F8',
   surface: '#FFFFFF',
   surfaceAlt: '#EEF0F3',
@@ -22,6 +23,7 @@ export const LightTheme = {
 
 export const DarkTheme = {
   mode: 'dark',
+  dialogOverlay: 'rgba(0,0,0,0.65)',
   background: '#0E0F12',
   surface: '#17181C',
   surfaceAlt: '#1F2126',

@@ -28,14 +28,14 @@ function shortStackNote(sidePots, players) {
 // exactly like a plain "who won?" picker); when someone went all-in for less than a full call this hand, the pot
 // splits into a main pot plus one or more side pots, each with its own narrower eligible-winner list, and the host
 // picks winners layer by layer before confirming all of them at once.
-export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, seatCount, onConfirm, onCancel }) {
+export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, seatCount, busy, onConfirm, onCancel }) {
   const { theme } = useTheme();
   const sidePots = computeSidePots(players);
   const [layerSelections, setLayerSelections] = useState([]);
 
   useEffect(() => {
     if (visible) {
-      setLayerSelections(sidePots.map(() => ({ selectedIds: [], remainderSeat: null })));
+      setLayerSelections(sidePots.map((layer) => ({ selectedIds: layer.eligibleSeatIndices.length === 1 ? players.filter((p) => layer.eligibleSeatIndices.includes(p.seatIndex)).map((p) => p.id) : [], remainderSeat: null })));
     }
     // sidePots is derived fresh from `players` every render; only re-seed selections when the modal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,7 +60,7 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
     && sidePots.every((_, i) => layerSelections[i]?.selectedIds.length > 0);
 
   const confirm = () => {
-    if (!allLayersHaveWinners) return;
+    if (busy || !allLayersHaveWinners) return;
     const potAwards = sidePots.map((sidePot, i) => {
       const { selectedIds, remainderSeat } = layerSelections[i];
       const winnerSeatIndices = players.filter((p) => selectedIds.includes(p.id)).map((p) => p.seatIndex);
@@ -73,6 +73,7 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
   return (
     <Modal
       visible={visible}
+      onRequestClose={onCancel}
       transparent
       animationType="slide"
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
@@ -169,7 +170,7 @@ export default function AwardPotModal({ visible, pot, players, dealerSeatIndex, 
             <TouchableOpacity
               style={[styles.confirmBtn, { backgroundColor: allLayersHaveWinners ? theme.accent : theme.border }]}
               onPress={confirm}
-              disabled={!allLayersHaveWinners}
+              disabled={busy || !allLayersHaveWinners}
             >
               <Text style={[styles.confirmText, { color: allLayersHaveWinners ? theme.accentText : theme.textSecondary, fontFamily: displayFont, fontWeight: 'normal' }]}>Award</Text>
             </TouchableOpacity>

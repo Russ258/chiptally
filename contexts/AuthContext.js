@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { auth } from '../firebase';
+import { syncPublicProfile } from '../lib/profile';
 
 const AuthContext = createContext();
 
@@ -18,6 +19,7 @@ export function AuthProvider({ children }) {
     const unsub = onAuthStateChanged(auth, (u) => {
       if (u) {
         setUser(u);
+        syncPublicProfile(u).catch((e) => console.warn('[chiptally] profile sync failed', e));
         setAuthError(null);
         setLoading(false);
       } else {

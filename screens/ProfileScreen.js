@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Image, KeyboardAvoidingView, Platform,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Image, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../contexts/AuthContext';
+import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { displayFont } from '../theme/fonts';
 import { uploadAvatar, saveProfile, linkAnonymousAccount, signInWithEmail, signOutUser } from '../lib/profile';
@@ -28,6 +29,7 @@ function friendlyAuthError(error) {
 export default function ProfileScreen({ navigation }) {
   const { user, refreshUser } = useAuth();
   const { theme } = useTheme();
+  const { alert } = useDialog();
 
   const [localPhotoUri, setLocalPhotoUri] = useState(null);
   const [displayName, setDisplayName] = useState(user?.displayName || '');
@@ -44,6 +46,7 @@ export default function ProfileScreen({ navigation }) {
 
   // Opens the photo library so the user can pick and crop a new square avatar image.
   const pickPhoto = async () => {
+    try {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
@@ -53,12 +56,13 @@ export default function ProfileScreen({ navigation }) {
     if (!result.canceled && result.assets?.[0]?.uri) {
       setLocalPhotoUri(result.assets[0].uri);
     }
+    } catch (e) { alert('Could not open photos', e.message); }
   };
 
   // Uploads a newly-picked photo (if any) and saves the display name, then refreshes the cached auth user.
   const handleSaveProfile = async () => {
     if (!displayName.trim()) {
-      Alert.alert('Missing name', 'Enter a display name.');
+      alert('Missing name', 'Enter a display name.');
       return;
     }
     setSavingProfile(true);
@@ -70,9 +74,9 @@ export default function ProfileScreen({ navigation }) {
       await saveProfile({ displayName: displayName.trim(), photoURL });
       await refreshUser();
       setLocalPhotoUri(null);
-      Alert.alert('Saved', 'Your profile has been updated.');
+      alert('Saved', 'Your profile has been updated.');
     } catch (e) {
-      Alert.alert('Error', e.message);
+      alert('Error', e.message);
     } finally {
       setSavingProfile(false);
     }
@@ -80,7 +84,7 @@ export default function ProfileScreen({ navigation }) {
 
   // Offers to sign in with the existing account when linking fails because the email is already registered.
   const offerSignInInstead = () => {
-    Alert.alert(
+    alert(
       'Account already exists',
       'An account with that email already exists. Sign in instead? This will switch to that account.',
       [
@@ -93,24 +97,24 @@ export default function ProfileScreen({ navigation }) {
   // Upgrades the current anonymous session in place to a permanent account, preserving the same uid/game membership.
   const submitCreateAccount = async () => {
     if (!email.trim() || !password) {
-      Alert.alert('Missing info', 'Enter an email and password.');
+      alert('Missing info', 'Enter an email and password.');
       return;
     }
     if (password !== confirmPassword) {
-      Alert.alert('Passwords don’t match', 'Re-enter your password.');
+      alert('Passwords don’t match', 'Re-enter your password.');
       return;
     }
     setSubmittingAuth(true);
     try {
       await linkAnonymousAccount(email.trim(), password);
       await refreshUser();
-      Alert.alert('Account created', 'Your account is ready.');
+      alert('Account created', 'Your account is ready.');
       navigation.goBack();
     } catch (e) {
       if (e.code === 'auth/email-already-in-use') {
         offerSignInInstead();
       } else {
-        Alert.alert('Could not create account', friendlyAuthError(e));
+        alert('Could not create account', friendlyAuthError(e));
       }
     } finally {
       setSubmittingAuth(false);
@@ -120,30 +124,28 @@ export default function ProfileScreen({ navigation }) {
   // Signs in to an existing permanent account — note this switches to a different uid than the current session.
   const submitSignIn = async () => {
     if (!email.trim() || !password) {
-      Alert.alert('Missing info', 'Enter an email and password.');
+      alert('Missing info', 'Enter an email and password.');
       return;
     }
     setSubmittingAuth(true);
     try {
       await signInWithEmail(email.trim(), password);
       await refreshUser();
-      navigation.goBack();
     } catch (e) {
-      Alert.alert('Could not sign in', friendlyAuthError(e));
+      alert('Could not sign in', friendlyAuthError(e));
     } finally {
       setSubmittingAuth(false);
     }
   };
 
   const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Sign out of your account?', [
+    alert('Sign Out', 'Sign out of your account?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign Out',
         style: 'destructive',
         onPress: async () => {
-          await signOutUser();
-          navigation.goBack();
+          try { await signOutUser(); } catch (e) { alert('Could not sign out', e.message); }
         },
       },
     ]);

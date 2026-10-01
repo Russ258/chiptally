@@ -1,0 +1,173 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const babel = require('@babel/core');
+const { initializeApp, deleteApp } = require('firebase/app');
+const authApi = require('firebase/auth');
+const firestore = require('firebase/firestore');
+const storageApi = require('firebase/storage');
+const projectId = 'demo-chiptally';
+const apps = [];
+let passed = 0;
+
+// Creates a real Firebase SDK client connected exclusively to the local demo emulators.
+async function client(name) {
+  const app = initializeApp({ projectId, apiKey: 'demo-key', storageBucket: `${projectId}.appspot.com` }, name);
+  apps.push(app);
+  const auth = authApi.getAuth(app);
+  authApi.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  const db = firestore.getFirestore(app);
+  firestore.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  const storage = storageApi.getStorage(app);
+  storageApi.connectStorageEmulator(storage, '127.0.0.1', 9199);
+  await authApi.signInAnonymously(auth);
+  return { app, auth, db, storage, uid: auth.currentUser.uid };
+}
+
+// Loads the actual app logic with its Firebase configuration replaced by a local emulator client.
+function modules(context) {
+  const cache = {};
+  // Transpiles and resolves a framework-free app module without importing the production configuration.
+  function load(name) {
+    if (cache[name]) return cache[name];
+    const module = { exports: {} };
+    cache[name] = module.exports;
+    const filename = path.resolve(__dirname, '..', 'lib', `${name}.js`);
+    const code = babel.transformSync(fs.readFileSync(filename, 'utf8'), { filename, babelrc: false, configFile: false,
+      presets: [[require.resolve('@babel/preset-env'), { targets: { node: 'current' } }]] }).code;
+    // Resolves local helpers and the SDK while keeping production credentials out of the test process.
+    function resolve(dependency) {
+      if (dependency === '../firebase') return context;
+      if (dependency.startsWith('./')) return load(dependency.slice(2));
+      return require(dependency);
+    }
+    vm.runInThisContext(`(function(require, module, exports) {\n${code}\n})`, { filename })(resolve, module, module.exports);
+    return module.exports;
+  }
+  return load;
+}
+
+// Counts one successful real-SDK verification and prints a readable test label.
+async function check(name, task) {
+  await task();
+  passed++;
+  console.log(`PASS ${name}`);
+}
+
+// Requires a rules-denied operation to fail with the SDK's permission-denied error.
+async function denied(task) {
+  await assert.rejects(task, (error) => String(error.code).includes('permission-denied'));
+}
+
+// Runs permissions and gameplay checks against disposable local demo data.
+async function main() {
+  const host = await client('host');
+  const member = await client('member');
+  const stranger = await client('stranger');
+  const hostLoad = modules(host), memberLoad = modules(member);
+  const hostTx = hostLoad('firestoreTransactions');
+  const settings = { status:'lobby',seatCount:3,smallBlind:1,bigBlind:2,defaultBuyIn:100,straddleEnabled:false,straddleAmount:0,
+    chipDenominations:[1,2,5,10],currentHandNumber:0,dealerSeatIndex:null,sbSeatIndex:null,bbSeatIndex:null,utgSeatIndex:null,
+    currentTurnSeatIndex:null,currentStreet:null,currentBetToMatch:0,lastAggressorSeatIndex:null,pot:0 };
+  let code;
+  await check('atomic game creation and initial host membership', async () => {
+    code = await hostLoad('gameCode').createGameWithCode(host.uid,settings,hostLoad('players').buildPlayerDoc('Host'));
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'games',code))).data().hostUid,host.uid);
+  });
+  await check('join-by-code works before table read permission', async () => {
+    await memberLoad('gameCode').joinGameByCode(code,member.uid,'Member',null);
+    assert.equal((await firestore.getDocs(firestore.collection(member.db,'games',code,'players'))).size,2);
+  });
+  await check('strangers cannot list games, players, actions, or seats', async () => {
+    await denied(() => firestore.getDocs(firestore.collection(stranger.db,'games')));
+    for (const collection of ['players','actions','seats']) await denied(() => firestore.getDocs(firestore.collection(stranger.db,'games',code,collection)));
+  });
+  await check('host and non-host seat claims both pass rules', async () => {
+    await hostTx.claimSeat(code,host.uid,0,100);
+    await memberLoad('firestoreTransactions').claimSeat(code,member.uid,1,100);
+  });
+  await check('guest creation and lobby swaps keep seat locks consistent', async () => {
+    const guest = await hostTx.addGuestPlayer(code,2,'Guest',100);
+    await hostTx.swapSeats(code,member.uid,1,2,guest);
+    await hostTx.swapSeats(code,guest,1,2,member.uid);
+  });
+  await check('repeated deal is rejected and all three players remain included', async () => {
+    await hostTx.startHand(code,[host.uid,member.uid]);
+    await assert.rejects(() => hostTx.startHand(code,[host.uid,member.uid]),/hand is in progress/);
+    const game = (await firestore.getDoc(firestore.doc(host.db,'games',code))).data();
+    assert.equal(game.handPlayerIds.length,3);
+    assert.equal(game.pot,3);
+  });
+  await check('non-host action can update other players and append history', async () => {
+    // Three-handed: host acts first, followed by the small-blind member, then the big-blind guest.
+    await hostTx.submitAction(code,host.uid,host.uid,'call',null,[host.uid,member.uid]);
+    const players=(await firestore.getDocs(firestore.collection(host.db,'games',code,'players'))).docs;
+    const guest=players.find((p) => p.id.startsWith('guest_')).id;
+    await memberLoad('firestoreTransactions').submitAction(code,member.uid,member.uid,'raise',6,[host.uid,member.uid,guest]);
+    await hostTx.submitAction(code,host.uid,guest,'fold',null,[host.uid,member.uid,guest]);
+    await hostTx.submitAction(code,host.uid,host.uid,'fold',null,[host.uid,member.uid,guest]);
+    assert.equal((await firestore.getDoc(firestore.doc(member.db,'games',code))).data().pot,0);
+  });
+  await check('request duplication, approval, and later request reuse pass rules', async () => {
+    await memberLoad('firestoreTransactions').requestRebuy(code,member.uid,'Member',10);
+    await memberLoad('firestoreTransactions').requestRebuy(code,member.uid,'Member',10);
+    await hostTx.approveRebuy(code,member.uid);
+    await hostTx.approveRebuy(code,member.uid);
+    await hostTx.denyRebuy(code,member.uid);
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'games',code,'rebuyRequests',member.uid))).data().status,'approved');
+    await memberLoad('firestoreTransactions').requestRebuy(code,member.uid,'Member',5);
+    await hostTx.denyRebuy(code,member.uid);
+  });
+  await check('non-host request queries expose only their own requests', async () => {
+    const q=firestore.query(firestore.collection(member.db,'games',code,'rebuyRequests'),firestore.where('uid','==',member.uid));
+    assert.equal((await firestore.getDocs(q)).size,1);
+    await denied(() => firestore.getDocs(firestore.collection(member.db,'games',code,'rebuyRequests')));
+  });
+  await check('early settlement result writes fail at both app and rules boundaries', async () => {
+    await assert.rejects(() => memberLoad('leaderboard').recordSessionResult(code,member.uid),/after the session/);
+    await denied(() => firestore.setDoc(firestore.doc(member.db,'users',member.uid,'sessionResults',code),{gameCode:code,net:999,totalBuyIn:100,finalStack:1099}));
+  });
+  await check('completed results save once and completed balances cannot reopen', async () => {
+    await hostTx.endSession(code);
+    await memberLoad('leaderboard').recordSessionResult(code,member.uid);
+    await memberLoad('leaderboard').recordSessionResult(code,member.uid);
+    const result=(await firestore.getDoc(firestore.doc(member.db,'users',member.uid,'sessionResults',code))).data();
+    assert.equal(result.net,4);
+    assert.equal((await firestore.getDoc(firestore.doc(member.db,'users',member.uid))).data().totalNet,4);
+    await denied(() => firestore.updateDoc(firestore.doc(host.db,'games',code),{status:'active'}));
+    await denied(() => firestore.updateDoc(firestore.doc(member.db,'games',code,'players',member.uid),{stack:999}));
+  });
+  await check('private totals require accepted friendship; public identity has no totals', async () => {
+    await hostLoad('profile').syncPublicProfile(host.auth.currentUser);
+    await memberLoad('profile').syncPublicProfile(member.auth.currentUser);
+    await denied(() => firestore.getDoc(firestore.doc(stranger.db,'users',member.uid)));
+    await denied(() => firestore.getDocs(firestore.collection(stranger.db,'users')));
+    const profile=(await firestore.getDoc(firestore.doc(stranger.db,'publicProfiles',member.uid))).data();
+    assert.equal(profile.totalNet,undefined);
+    await hostLoad('friendships').sendFriendRequest(host.uid,member.uid);
+    await hostLoad('friendships').sendFriendRequest(host.uid,member.uid);
+    const friendshipId=[host.uid,member.uid].sort().join('_');
+    await denied(() => firestore.getDoc(firestore.doc(host.db,'users',member.uid)));
+    await memberLoad('friendships').respondToFriendRequest(friendshipId,true);
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'users',member.uid))).data().totalNet,4);
+  });
+  await check('friend codes are reserved and readable without private profile queries', async () => {
+    const code=await memberLoad('friendCode').ensureFriendCode(member.uid);
+    assert.equal(await hostLoad('friendCode').findUidByFriendCode(code),member.uid);
+    assert.equal(await memberLoad('friendCode').ensureFriendCode(member.uid),code);
+  });
+  await check('avatar rules allow owner images and block other owners, nonimages, and oversize uploads', async () => {
+    const ref=storageApi.ref(host.storage,`profile-photos/${host.uid}`);
+    await storageApi.uploadBytes(ref,new Uint8Array([137,80,78,71]),{contentType:'image/png'});
+    assert.ok(await storageApi.getDownloadURL(ref));
+    await assert.rejects(() => storageApi.uploadBytes(storageApi.ref(stranger.storage,`profile-photos/${host.uid}`),new Uint8Array([1]),{contentType:'image/png'}));
+    await assert.rejects(() => storageApi.uploadBytes(ref,new Uint8Array([1]),{contentType:'text/plain'}));
+    await assert.rejects(() => storageApi.uploadBytes(ref,new Uint8Array(5*1024*1024+1),{contentType:'image/png'}));
+    await storageApi.deleteObject(ref);
+  });
+  console.log(`\n${passed} emulator checks passed; all data was confined to ${projectId}.`);
+}
+main().catch((error) => { console.error(error); process.exitCode=1; }).finally(async () => {
+  for (const app of apps) await deleteApp(app);
+});

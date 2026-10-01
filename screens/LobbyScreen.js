@@ -1,12 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, FlatList, Modal, TextInput, Alert,
+  View, Text, TouchableOpacity, StyleSheet, FlatList, Modal, TextInput,
 } from 'react-native';
 import { collection, doc, onSnapshot } from 'firebase/firestore';
 import QRCode from 'react-native-qrcode-svg';
 import { db } from '../firebase';
+import { useLiveGame } from '../hooks/useLiveGame';
+import LoadState from '../components/LoadState';
+import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
+import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { captureGameState } from '../lib/pokerLogic';
 import { startHand, claimSeat, addGuestPlayer, swapSeats } from '../lib/firestoreTransactions';
 import { avatarColorFor } from '../lib/avatarColor';
 import { monoFont, displayFont } from '../theme/fonts';
@@ -15,48 +20,31 @@ export default function LobbyScreen({ route, navigation }) {
   const { gameCode } = route.params;
   const { user } = useAuth();
   const { theme } = useTheme();
-  const [game, setGame] = useState(null);
-  const [players, setPlayers] = useState([]);
+  const { alert } = useDialog();
+  const { game, players, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
   const [claimSeatIndex, setClaimSeatIndex] = useState(null);
   const [claimBuyIn, setClaimBuyIn] = useState('');
   const [addModal, setAddModal] = useState(null); // { seatIndex }
   const [addName, setAddName] = useState('');
   const [addBuyIn, setAddBuyIn] = useState('');
   const [starting, setStarting] = useState(false);
+  const [seating, setSeating] = useState(false);
+  const seatBusyRef = useRef(false);
   const [rearranging, setRearranging] = useState(false);
   const [selectedSeatIndex, setSelectedSeatIndex] = useState(null);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'games', gameCode), (snap) => {
-      if (snap.exists()) setGame({ id: snap.id, ...snap.data() });
-    });
-    return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'games', gameCode, 'players'), (snap) => {
-      setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
-    return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    if (game?.status === 'active') {
+    if (game?.status === 'complete') navigation.replace('Settlement', { gameCode });
+    else if (game?.status === 'active') {
       navigation.replace('GameTable', { gameCode });
     }
   }, [game?.status]);
 
-  if (!game) {
-    return (
-      <View style={[styles.container, { backgroundColor: theme.background }]}>
-        <Text style={[styles.info, { color: theme.text }]}>Loading…</Text>
-      </View>
-    );
-  }
+  if (loadError || !game) return <LoadState error={loadError} message="Loading game…" onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
 
   const isHost = game.hostUid === user.uid;
   const me = players.find((p) => p.id === user.uid);
-  const seatedCount = players.filter((p) => p.seatIndex !== null).length;
+  const seatedCount = players.filter((p) => p.seatIndex != null).length;
   const seats = Array.from({ length: game.seatCount }, (_, i) => i);
   const occupantOf = (seatIndex) => players.find((p) => p.seatIndex === seatIndex);
 
@@ -75,26 +63,30 @@ export default function LobbyScreen({ route, navigation }) {
 
   // Confirms the local player's seat choice and buy-in, writing their player doc.
   const confirmClaimSeat = async () => {
-    const amt = parseInt(claimBuyIn, 10) || 0;
+    let amt;
+    try { amt = parseChipAmount(claimBuyIn, { allowZero: hasBankedStack, label: 'Buy-in' }); } catch (e) { alert('Invalid amount', e.message); return; }
     if (amt <= 0 && !hasBankedStack) {
-      Alert.alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
+      alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
       return;
     }
     if (amt < 0) {
-      Alert.alert('Invalid buy-in', 'Buy-in cannot be negative.');
+      alert('Invalid buy-in', 'Buy-in cannot be negative.');
       return;
     }
     if (occupantOf(claimSeatIndex)) {
-      Alert.alert('Seat taken', 'Someone just took that seat, pick another.');
+      alert('Seat taken', 'Someone just took that seat, pick another.');
       setClaimSeatIndex(null);
       return;
     }
+    if (seatBusyRef.current) return;
+    seatBusyRef.current = true;
+    setSeating(true);
     try {
       await claimSeat(gameCode, user.uid, claimSeatIndex, amt);
       setClaimSeatIndex(null);
     } catch (e) {
-      Alert.alert('Seat taken', e.message);
-    }
+      alert('Seat taken', e.message);
+    } finally { seatBusyRef.current = false; setSeating(false); }
   };
 
   // Opens the host's add-guest-player modal for a chosen empty seat.
@@ -106,26 +98,30 @@ export default function LobbyScreen({ route, navigation }) {
 
   // Creates a guest player doc (no phone/auth session) directly into the chosen seat.
   const confirmAddPlayer = async () => {
-    const amt = parseInt(addBuyIn, 10);
+    let amt;
+    try { amt = parseChipAmount(addBuyIn, { label: 'Buy-in' }); } catch (e) { alert('Invalid amount', e.message); return; }
     if (!addName.trim()) {
-      Alert.alert('Missing name', 'Enter a name for this player.');
+      alert('Missing name', 'Enter a name for this player.');
       return;
     }
     if (!amt || amt <= 0) {
-      Alert.alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
+      alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
       return;
     }
     if (occupantOf(addModal.seatIndex)) {
-      Alert.alert('Seat taken', 'Someone just took that seat, pick another.');
+      alert('Seat taken', 'Someone just took that seat, pick another.');
       setAddModal(null);
       return;
     }
+    if (seatBusyRef.current) return;
+    seatBusyRef.current = true;
+    setSeating(true);
     try {
       await addGuestPlayer(gameCode, addModal.seatIndex, addName.trim(), amt);
       setAddModal(null);
     } catch (e) {
-      Alert.alert('Seat taken', e.message);
-    }
+      alert('Seat taken', e.message);
+    } finally { seatBusyRef.current = false; setSeating(false); }
   };
 
   // Handles a seat tap while the host's "Rearrange Seats" mode is on: first tap on an occupied seat selects it
@@ -143,21 +139,25 @@ export default function LobbyScreen({ route, navigation }) {
     const playerA = occupantOf(selectedSeatIndex);
     const playerB = occupantOf(seatIndex);
     setSelectedSeatIndex(null);
+    if (!playerA) { alert('Seating changed', 'Select the player again.'); return; }
+    if (seatBusyRef.current) return;
+    seatBusyRef.current = true;
+    setSeating(true);
     try {
       await swapSeats(gameCode, playerA.id, selectedSeatIndex, seatIndex, playerB?.id);
     } catch (e) {
-      Alert.alert('Could not move seat', e.message);
-    }
+      alert('Could not move seat', e.message);
+    } finally { seatBusyRef.current = false; setSeating(false); }
   };
 
   // Runs the hand-start transaction and flips the game to active; all clients auto-navigate via their game doc listener.
   const handleStartGame = async () => {
     setStarting(true);
     try {
-      const seatedIds = players.filter((p) => p.seatIndex !== null).map((p) => p.id);
-      await startHand(gameCode, seatedIds);
+      const seatedIds = players.filter((p) => p.seatIndex != null).map((p) => p.id);
+      await startHand(gameCode, seatedIds, captureGameState(game));
     } catch (e) {
-      Alert.alert('Could not start game', e.message);
+      alert('Could not start game', e.message);
     } finally {
       setStarting(false);
     }
@@ -250,7 +250,7 @@ export default function LobbyScreen({ route, navigation }) {
         Blinds ${game.smallBlind}/${game.bigBlind}{game.straddleEnabled ? ` · Straddle $${game.straddleAmount}` : ''}
       </Text>
       <View style={[styles.qrWrap, { backgroundColor: '#FFFFFF' }]}>
-        <QRCode value={gameCode} size={84} />
+        <QRCode value={`chiptally://join/${gameCode}`} size={84} />
       </View>
       {!isSeated && (
         // The host lands here having just typed their own name and can still miss that creating a table doesn't
@@ -291,7 +291,7 @@ export default function LobbyScreen({ route, navigation }) {
         <TouchableOpacity
           style={[styles.startBtn, { backgroundColor: seatedCount >= 2 ? theme.accent : theme.border }]}
           onPress={handleStartGame}
-          disabled={seatedCount < 2 || starting}
+          disabled={seatedCount < 2 || starting || seating}
         >
           <Text style={[styles.startBtnText, { color: seatedCount >= 2 ? theme.accentText : theme.textSecondary, fontFamily: displayFont, fontWeight: 'normal' }]}>
             {starting ? 'Starting…' : seatedCount < 2 ? 'Need at least 2 players' : 'Start Game'}
@@ -299,7 +299,7 @@ export default function LobbyScreen({ route, navigation }) {
         </TouchableOpacity>
       )}
 
-      <Modal visible={claimSeatIndex !== null} transparent animationType="slide">
+      <Modal visible={claimSeatIndex !== null} transparent animationType="slide" supportedOrientations={['portrait', 'landscape']} onRequestClose={() => setClaimSeatIndex(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modal, { backgroundColor: theme.surface }]}>
             <Text style={[styles.modalTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Sit in Seat {claimSeatIndex !== null ? claimSeatIndex + 1 : ''}</Text>
@@ -317,7 +317,7 @@ export default function LobbyScreen({ route, navigation }) {
               <TouchableOpacity onPress={() => setClaimSeatIndex(null)}>
                 <Text style={[styles.cancelLink, { color: theme.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmClaimSeat}>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmClaimSeat} disabled={seating || starting}>
                 <Text style={[styles.confirmBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Confirm</Text>
               </TouchableOpacity>
             </View>
@@ -325,7 +325,7 @@ export default function LobbyScreen({ route, navigation }) {
         </View>
       </Modal>
 
-      <Modal visible={!!addModal} transparent animationType="slide">
+      <Modal visible={!!addModal} transparent animationType="slide" supportedOrientations={['portrait', 'landscape']} onRequestClose={() => setAddModal(null)}>
         <View style={styles.modalOverlay}>
           <View style={[styles.modal, { backgroundColor: theme.surface }]}>
             <Text style={[styles.modalTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Add Player to Seat {addModal ? addModal.seatIndex + 1 : ''}</Text>
@@ -343,7 +343,7 @@ export default function LobbyScreen({ route, navigation }) {
               <TouchableOpacity onPress={() => setAddModal(null)}>
                 <Text style={[styles.cancelLink, { color: theme.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmAddPlayer}>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmAddPlayer} disabled={seating || starting}>
                 <Text style={[styles.confirmBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Add</Text>
               </TouchableOpacity>
             </View>

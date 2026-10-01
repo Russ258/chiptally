@@ -1,20 +1,24 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Alert, Modal, TextInput, SafeAreaView, ScrollView, Platform,
+  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, SafeAreaView, ScrollView, Platform,
 } from 'react-native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useLiveGame } from '../hooks/useLiveGame';
+import LoadState from '../components/LoadState';
+import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
+import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { monoFont, displayFont } from '../theme/fonts';
 import Seat from '../components/Seat';
 import PotDisplay from '../components/PotDisplay';
 import ActionBar from '../components/ActionBar';
 import AwardPotModal from '../components/AwardPotModal';
-import { canStraddle, checkChipConservation, computeMinRaiseTotal } from '../lib/pokerLogic';
+import { canStraddle, checkChipConservation, computeMinRaiseTotal, canPlayerRaise, captureGameState } from '../lib/pokerLogic';
 import { DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
 import {
   submitAction, advanceStreet, startHand, awardPot, rebuy, requestRebuy, approveRebuy, denyRebuy,
@@ -66,9 +70,10 @@ export default function GameTableScreen({ route, navigation }) {
   const { gameCode } = route.params;
   const { user } = useAuth();
   const { theme } = useTheme();
-  const [game, setGame] = useState(null);
-  const [players, setPlayers] = useState([]);
+  const { alert } = useDialog();
+  const { game, players, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
   const [awardModalVisible, setAwardModalVisible] = useState(false);
+  const awardStateRef = useRef(null);
   const [rebuyModalVisible, setRebuyModalVisible] = useState(false);
   const [rebuyAmount, setRebuyAmount] = useState('');
   // Null means "rebuying myself" (the header Rebuy link); set to a guest player's id when the host long-presses
@@ -80,6 +85,9 @@ export default function GameTableScreen({ route, navigation }) {
   const [joinSeatIndex, setJoinSeatIndex] = useState(null);
   const [joinBuyIn, setJoinBuyIn] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [requestError, setRequestError] = useState(null);
+  const [requestAttempt, setRequestAttempt] = useState(0);
   const [bodySize, setBodySize] = useState({ width: 0, height: 0 });
   const [tableOrientation, setTableOrientation] = useState('landscape');
 
@@ -119,25 +127,15 @@ export default function GameTableScreen({ route, navigation }) {
   }, []);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'games', gameCode), (snap) => {
-      if (snap.exists()) setGame({ id: snap.id, ...snap.data() });
-    });
-    return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'games', gameCode, 'players'), (snap) => {
-      setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
-    return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'games', gameCode, 'rebuyRequests'), (snap) => {
+    if (!game) return undefined;
+    const requestsRef = collection(db, 'games', gameCode, 'rebuyRequests');
+    const source = game.hostUid === user.uid ? requestsRef : query(requestsRef, where('uid', '==', user.uid));
+    const unsub = onSnapshot(source, (snap) => {
       setRebuyRequests(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
+      setRequestError(null);
+    }, setRequestError);
     return unsub;
-  }, [gameCode]);
+  }, [gameCode, game?.hostUid, user.uid, requestAttempt]);
 
   useEffect(() => {
     if (game?.status === 'complete') {
@@ -171,7 +169,7 @@ export default function GameTableScreen({ route, navigation }) {
     wasActingRef.current = canActNow;
   }, [game?.currentTurnSeatIndex, players, isHost, user.uid]);
   const seatedPlayers = useMemo(
-    () => players.filter((p) => p.seatIndex !== null).sort((a, b) => a.seatIndex - b.seatIndex),
+    () => players.filter((p) => p.seatIndex != null).sort((a, b) => a.seatIndex - b.seatIndex),
     [players]
   );
   // Fewer players at the table means bigger seat cards, so a short-handed game fills the view as well as a full table does.
@@ -207,13 +205,7 @@ export default function GameTableScreen({ route, navigation }) {
     ? activePlayers.reduce((best, p) => (p.stack > best.stack ? p : best), activePlayers[0]).id
     : null;
 
-  if (!game) {
-    return (
-      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-        <Text style={[styles.info, { color: theme.text }]}>Loading table…</Text>
-      </SafeAreaView>
-    );
-  }
+  if (loadError || !game) return <LoadState error={loadError} message="Loading game…" onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
 
   const turnPlayer = game.currentTurnSeatIndex !== null ? occupantOf(game.currentTurnSeatIndex) : null;
   const isGuestTurn = !!turnPlayer && turnPlayer.id.startsWith('guest_');
@@ -222,7 +214,9 @@ export default function GameTableScreen({ route, navigation }) {
     && (turnPlayer.id === user.uid || (isHost && isGuestTurn));
   const actingPlayer = canActNow ? turnPlayer : null;
 
-  const toCall = actingPlayer ? game.currentBetToMatch - actingPlayer.currentStreetBet : 0;
+  const toCall = actingPlayer ? Math.max(0, game.currentBetToMatch - actingPlayer.currentStreetBet) : 0;
+  const expectedState = captureGameState(game);
+  const raiseAllowed = canPlayerRaise(game, actingPlayer);
   const canCheck = toCall <= 0;
   const maxRaiseTotal = actingPlayer ? actingPlayer.currentStreetBet + actingPlayer.stack : 0;
   // True poker min-raise: the current bet plus the size of the biggest raise so far this street (or the big
@@ -286,19 +280,22 @@ export default function GameTableScreen({ route, navigation }) {
   const onBreak = !!game.onBreak;
   const canUndo = isHost && !!game.undoSnapshot && game.undoSnapshot.forHandNumber === game.currentHandNumber;
 
-  // Wraps a poker transaction call with a busy flag and a shared error Alert, so every host/player action fails the
+  // Wraps a poker transaction call with a busy flag and a shared error so every host/player action fails the
   // same way. Returns whether the call succeeded — callers that chain follow-up UI (closing a modal, navigating
   // away) must gate on it, since the error is swallowed here and a bare .then() would otherwise run its success
   // path right after the failure Alert.
   const runAction = async (fn) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     try {
       await fn();
       return true;
     } catch (e) {
-      Alert.alert('Action failed', e.message);
+      alert('Action failed', e.message);
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -306,38 +303,38 @@ export default function GameTableScreen({ route, navigation }) {
   const actingId = actingPlayer?.id;
   // Fires immediately on tap (not awaited on the network round-trip) so the button press itself feels responsive —
   // matches how native apps time haptics to the touch, not to a server confirmation that can lag on a bad connection.
-  const handleFold = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'fold', null, seatedIds)); };
-  const handleCheck = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'check', null, seatedIds)); };
-  const handleCall = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); runAction(() => submitAction(gameCode, user.uid, actingId, 'call', null, seatedIds)); };
-  const handleRaise = (amount) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); runAction(() => submitAction(gameCode, user.uid, actingId, 'raise', amount, seatedIds)); };
+  const handleFold = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'fold', null, seatedIds, expectedState)); };
+  const handleCheck = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'check', null, seatedIds, expectedState)); };
+  const handleCall = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); runAction(() => submitAction(gameCode, user.uid, actingId, 'call', null, seatedIds, expectedState)); };
+  const handleRaise = (amount) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); runAction(() => submitAction(gameCode, user.uid, actingId, 'raise', amount, seatedIds, expectedState)); };
   // All-In is the one action that can't be walked back with a light tap (Undo covers it, but only until the next
   // action lands), so it gets a confirm step everything else on the bar skips — the same destructive-confirm
   // pattern already used for End Session and Leave Game.
   const handleAllIn = () => {
-    Alert.alert('Go All-In?', `Push your remaining $${actingPlayer.stack} into the pot?`, [
+    alert('Go All-In?', `Push your remaining $${actingPlayer.stack} into the pot?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'All-In',
         style: 'destructive',
         onPress: () => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-          runAction(() => submitAction(gameCode, user.uid, actingId, 'allin', null, seatedIds));
+          runAction(() => submitAction(gameCode, user.uid, actingId, 'allin', null, seatedIds, expectedState));
         },
       },
     ]);
   };
-  const handleStraddle = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'straddle', null, seatedIds)); };
-  const handleNextStreet = () => runAction(() => advanceStreet(gameCode, seatedIds));
-  const handleDealNextHand = () => runAction(() => startHand(gameCode, seatedIds));
+  const handleStraddle = () => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); runAction(() => submitAction(gameCode, user.uid, actingId, 'straddle', null, seatedIds, expectedState)); };
+  const handleNextStreet = () => runAction(() => advanceStreet(gameCode, seatedIds, expectedState));
+  const handleDealNextHand = () => runAction(() => startHand(gameCode, seatedIds, expectedState));
   const handleAward = (potAwards) => runAction(async () => {
-    await awardPot(gameCode, potAwards, seatedIds);
+    await awardPot(gameCode, potAwards, seatedIds, awardStateRef.current);
     setAwardModalVisible(false);
   });
 
   const handleEndSession = () => {
-    Alert.alert('End Session', 'Finish the game and go to settlement?', [
+    alert('End Session', 'Finish the game and go to settlement?', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'End Session', style: 'destructive', onPress: () => runAction(() => endSession(gameCode)) },
+      { text: 'End Session', style: 'destructive', onPress: () => runAction(() => endSession(gameCode, expectedState)) },
     ]);
   };
 
@@ -352,31 +349,32 @@ export default function GameTableScreen({ route, navigation }) {
   // The host's own rebuy (or a rebuy on a guest's behalf) applies immediately; everyone else rebuying themselves
   // files a request the host must approve.
   const confirmRebuy = () => {
-    const amt = parseInt(rebuyAmount, 10);
+    let amt;
+    try { amt = parseChipAmount(rebuyAmount, { label: 'Rebuy' }); } catch (e) { alert('Invalid amount', e.message); return; }
     if (!amt || amt <= 0) {
-      Alert.alert('Invalid amount', 'Enter a rebuy amount greater than 0.');
+      alert('Invalid amount', 'Enter a rebuy amount greater than 0.');
       return;
     }
     const targetId = rebuyTargetId || user.uid;
     const submit = isHost
-      ? () => rebuy(gameCode, targetId, amt)
+      ? () => rebuy(gameCode, targetId, amt, expectedState)
       : () => requestRebuy(gameCode, user.uid, me?.displayName || 'Player', amt);
     runAction(submit).then((ok) => {
       if (!ok) return;
       setRebuyModalVisible(false);
       setRebuyAmount('');
       setRebuyTargetId(null);
-      if (!isHost) Alert.alert('Requested', 'Waiting for the host to approve your rebuy.');
+      if (!isHost) alert('Requested', 'Waiting for the host to approve your rebuy.');
     });
   };
 
   const handleApproveRebuy = (requestId) => runAction(() => approveRebuy(gameCode, requestId));
   const handleDenyRebuy = (requestId) => runAction(() => denyRebuy(gameCode, requestId));
 
-  const handleTakeBreak = () => runAction(() => setBreak(gameCode, true));
-  const handleResumeGame = () => runAction(() => setBreak(gameCode, false));
+  const handleTakeBreak = () => runAction(() => setBreak(gameCode, true, expectedState));
+  const handleResumeGame = () => runAction(() => setBreak(gameCode, false, expectedState));
 
-  const handleUndo = () => runAction(() => undoLastAction(gameCode));
+  const handleUndo = () => runAction(() => undoLastAction(gameCode, expectedState));
 
   // A player who left mid-session keeps their frozen stack on their doc (leaveGame never touches it) — rejoining
   // shouldn't force them to buy in again on top of chips they never cashed out, so the field defaults to 0 and a
@@ -389,21 +387,22 @@ export default function GameTableScreen({ route, navigation }) {
   };
 
   const confirmJoinSeat = () => {
-    const amt = parseInt(joinBuyIn, 10) || 0;
+    let amt;
+    try { amt = parseChipAmount(joinBuyIn, { allowZero: hasBankedStack, label: 'Buy-in' }); } catch (e) { alert('Invalid amount', e.message); return; }
     if (joinSeatIndex === null) {
-      Alert.alert('Pick a seat', 'Choose an empty seat to sit in.');
+      alert('Pick a seat', 'Choose an empty seat to sit in.');
       return;
     }
     if (amt <= 0 && !hasBankedStack) {
-      Alert.alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
+      alert('Invalid buy-in', 'Enter a buy-in amount greater than 0.');
       return;
     }
     if (amt < 0) {
-      Alert.alert('Invalid buy-in', 'Buy-in cannot be negative.');
+      alert('Invalid buy-in', 'Buy-in cannot be negative.');
       return;
     }
     if (occupantOf(joinSeatIndex)) {
-      Alert.alert('Seat taken', 'Someone just took that seat, pick another.');
+      alert('Seat taken', 'Someone just took that seat, pick another.');
       setJoinSeatIndex(null);
       return;
     }
@@ -415,12 +414,12 @@ export default function GameTableScreen({ route, navigation }) {
   };
 
   const handleLeaveGame = () => {
-    Alert.alert('Leave Game', "Leave this game? You can't act again until you rejoin.", [
+    alert('Leave Game', "Leave this game? You can't act again until you rejoin.", [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Leave',
         style: 'destructive',
-        onPress: () => runAction(() => leaveGame(gameCode, user.uid)).then((ok) => ok && navigation.popToTop()),
+        onPress: () => runAction(() => leaveGame(gameCode, user.uid, expectedState)).then((ok) => ok && navigation.popToTop()),
       },
     ]);
   };
@@ -459,7 +458,7 @@ export default function GameTableScreen({ route, navigation }) {
             )}
             {myPendingRebuyRequest ? (
               <Text style={[styles.rebuyLink, { color: theme.textSecondary }]}>Rebuy pending…</Text>
-            ) : !liveInCurrentHand && (
+            ) : !liveInCurrentHand && me?.seatIndex != null && (
               <TouchableOpacity onPress={() => { setRebuyTargetId(null); setRebuyAmount(''); setRebuyModalVisible(true); }}>
                 <Text style={[styles.rebuyLink, { color: theme.accent }]}>Rebuy</Text>
               </TouchableOpacity>
@@ -484,6 +483,7 @@ export default function GameTableScreen({ route, navigation }) {
         )}
       </View>
 
+      {!!requestError && <TouchableOpacity accessibilityRole="button" onPress={() => { setRequestError(null); setRequestAttempt((value) => value + 1); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: theme.red, textAlign: 'center' }}>Rebuy requests could not load. Tap to retry.</Text></TouchableOpacity>}
       {onBreak && (
         <View style={[styles.breakBanner, { backgroundColor: theme.surfaceAlt }]}>
           <Text style={[styles.breakBannerText, { color: theme.badgeBB, fontFamily: displayFont, fontWeight: 'normal' }]}>
@@ -589,7 +589,7 @@ export default function GameTableScreen({ route, navigation }) {
 
       {isHost && canAwardPot && (
         <View style={styles.hostRow}>
-          <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={() => setAwardModalVisible(true)} disabled={busy}>
+          <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={() => { awardStateRef.current = captureGameState(game); setAwardModalVisible(true); }} disabled={busy}>
             <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Award Pot</Text>
           </TouchableOpacity>
         </View>
@@ -605,7 +605,7 @@ export default function GameTableScreen({ route, navigation }) {
 
       {actingPlayer && (
         <View>
-          <ActionBar
+          <ActionBar key={`${game.currentHandNumber}:${game.currentStreet}:${actingId}:${game.stateVersion || 0}`}
             toCall={toCall}
             canCheck={canCheck}
             myStack={actingPlayer.stack}
@@ -613,6 +613,7 @@ export default function GameTableScreen({ route, navigation }) {
             minRaiseTotal={minRaiseTotal}
             maxRaiseTotal={maxRaiseTotal}
             chipDenominations={chipDenominations}
+            raiseAllowed={raiseAllowed}
             canStraddle={iCanStraddle}
             straddleAmount={game.straddleAmount}
             busy={busy}
@@ -620,6 +621,7 @@ export default function GameTableScreen({ route, navigation }) {
             onCheck={handleCheck}
             onCall={handleCall}
             onRaise={handleRaise}
+            allInAllowed={raiseAllowed || maxRaiseTotal <= game.currentBetToMatch}
             onAllIn={handleAllIn}
             onStraddle={handleStraddle}
           />
@@ -629,15 +631,17 @@ export default function GameTableScreen({ route, navigation }) {
       <AwardPotModal
         visible={awardModalVisible}
         pot={game.pot}
-        players={players}
+        players={seatedPlayers}
         dealerSeatIndex={game.dealerSeatIndex}
         seatCount={game.seatCount}
+        busy={busy}
         onConfirm={handleAward}
         onCancel={() => setAwardModalVisible(false)}
       />
 
       <Modal
         visible={rebuyModalVisible}
+        onRequestClose={() => setRebuyModalVisible(false)}
         transparent
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
@@ -659,7 +663,7 @@ export default function GameTableScreen({ route, navigation }) {
               <TouchableOpacity onPress={() => { setRebuyModalVisible(false); setRebuyTargetId(null); }}>
                 <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmRebuy}>
+              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmRebuy} disabled={busy}>
                 <Text style={[styles.confirmText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Add Chips</Text>
               </TouchableOpacity>
             </View>
@@ -669,6 +673,7 @@ export default function GameTableScreen({ route, navigation }) {
 
       <Modal
         visible={rebuyRequestsModalVisible}
+        onRequestClose={() => setRebuyRequestsModalVisible(false)}
         transparent
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
@@ -704,6 +709,7 @@ export default function GameTableScreen({ route, navigation }) {
 
       <Modal
         visible={joinSeatModalVisible}
+        onRequestClose={() => setJoinSeatModalVisible(false)}
         transparent
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}

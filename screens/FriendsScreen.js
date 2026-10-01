@@ -1,10 +1,13 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Image,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Image,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import LoadState from '../components/LoadState';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { displayFont, monoFont } from '../theme/fonts';
 import { ensureFriendCode, findUidByFriendCode } from '../lib/friendCode';
@@ -13,6 +16,7 @@ import { listMyFriendships, sendFriendRequest, respondToFriendRequest, removeFri
 export default function FriendsScreen({ navigation }) {
   const { user } = useAuth();
   const { theme } = useTheme();
+  const { alert } = useDialog();
 
   const [friendCode, setFriendCode] = useState(null);
   const [codeInput, setCodeInput] = useState('');
@@ -20,6 +24,9 @@ export default function FriendsScreen({ navigation }) {
   const [friendships, setFriendships] = useState([]);
   const [profiles, setProfiles] = useState({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const busyRef = useRef(false);
 
   // Reloads the friendships list plus a display-name/photo lookup for everyone involved in them.
   const loadFriendships = useCallback(async () => {
@@ -29,65 +36,76 @@ export default function FriendsScreen({ navigation }) {
 
     const otherUids = [...new Set(list.map((f) => f.members.find((m) => m !== user.uid)))];
     const entries = await Promise.all(otherUids.map(async (uid) => {
-      const snap = await getDoc(doc(db, 'users', uid));
+      const snap = await getDoc(doc(db, 'publicProfiles', uid));
       return [uid, snap.data() || {}];
     }));
     setProfiles(Object.fromEntries(entries));
   }, [user]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!user || user.isAnonymous) {
       setLoading(false);
-      return;
+      return undefined;
     }
+    setLoading(true);
+    setLoadError(null);
     (async () => {
       try {
         setFriendCode(await ensureFriendCode(user.uid));
         await loadFriendships();
+      } catch (e) {
+        setLoadError(e);
       } finally {
         setLoading(false);
       }
     })();
-  }, [user, loadFriendships]);
+  }, [user?.uid, user?.isAnonymous, loadFriendships, attempt]));
 
   const handleSendRequest = async () => {
     if (!codeInput.trim()) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setSending(true);
     try {
       const otherUid = await findUidByFriendCode(codeInput);
       if (!otherUid) {
-        Alert.alert('Not found', 'No account with that friend code.');
+        alert('Not found', 'No account with that friend code.');
         return;
       }
       if (otherUid === user.uid) {
-        Alert.alert('That’s your code', 'Share it with a friend instead.');
+        alert('That’s your code', 'Share it with a friend instead.');
         return;
       }
-      await sendFriendRequest(user.uid, otherUid);
+      const created = await sendFriendRequest(user.uid, otherUid);
       setCodeInput('');
       await loadFriendships();
-      Alert.alert('Request sent', 'They’ll see it next time they open Friends.');
+      alert(created ? 'Request sent' : 'Already connected', created ? 'They’ll see it next time they open Friends.' : 'A friendship or request already exists.');
     } catch (e) {
-      Alert.alert('Error', e.message);
+      alert('Error', e.message);
     } finally {
+      busyRef.current = false;
       setSending(false);
     }
   };
 
-  const handleAccept = async (friendshipId) => {
-    await respondToFriendRequest(friendshipId, true);
-    loadFriendships();
+  // Runs a friendship mutation once and reports failures before refreshing the list.
+  const runFriendAction = async (action) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSending(true);
+    try { await action(); await loadFriendships(); }
+    catch (e) { alert('Could not update friendship', e.message); }
+    finally { busyRef.current = false; setSending(false); }
   };
-
-  const handleDecline = async (friendshipId) => {
-    await respondToFriendRequest(friendshipId, false);
-    loadFriendships();
-  };
-
+  // Accepts a pending request using the shared failure handling.
+  const handleAccept = (friendshipId) => runFriendAction(() => respondToFriendRequest(friendshipId, true));
+  // Declines a pending request using the shared failure handling.
+  const handleDecline = (friendshipId) => runFriendAction(() => respondToFriendRequest(friendshipId, false));
+  // Confirms removal before deleting a friendship.
   const handleRemove = (friendshipId, name) => {
-    Alert.alert('Remove Friend', `Remove ${name} from your friends?`, [
+    alert('Remove Friend', `Remove ${name} from your friends?`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: async () => { await removeFriendship(friendshipId); loadFriendships(); } },
+      { text: 'Remove', style: 'destructive', onPress: () => runFriendAction(() => removeFriendship(friendshipId)) },
     ]);
   };
 
@@ -107,6 +125,7 @@ export default function FriendsScreen({ navigation }) {
     );
   }
 
+  if (loadError) return <LoadState error={loadError} onRetry={() => setAttempt((value) => value + 1)} />;
   if (loading) {
     return (
       <View style={[styles.container, styles.centered, { backgroundColor: theme.background }]}>
@@ -152,10 +171,10 @@ export default function FriendsScreen({ navigation }) {
             <View key={f.id} style={[styles.personRow, { backgroundColor: theme.surfaceAlt }]}>
               <PersonLabel name={nameOf(f)} photoURL={profiles[otherUidOf(f)]?.photoURL} theme={theme} />
               <View style={styles.requestActions}>
-                <TouchableOpacity onPress={() => handleDecline(f.id)}>
+                <TouchableOpacity disabled={sending} onPress={() => handleDecline(f.id)}>
                   <Text style={[styles.declineText, { color: theme.red }]}>Decline</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.acceptBtn, { backgroundColor: theme.accent }]} onPress={() => handleAccept(f.id)}>
+                <TouchableOpacity style={[styles.acceptBtn, { backgroundColor: theme.accent }]} disabled={sending} onPress={() => handleAccept(f.id)}>
                   <Text style={[styles.acceptText, { color: theme.accentText }]}>Accept</Text>
                 </TouchableOpacity>
               </View>
@@ -186,7 +205,7 @@ export default function FriendsScreen({ navigation }) {
           accepted.map((f) => (
             <View key={f.id} style={[styles.personRow, { backgroundColor: theme.surfaceAlt }]}>
               <PersonLabel name={nameOf(f)} photoURL={profiles[otherUidOf(f)]?.photoURL} theme={theme} />
-              <TouchableOpacity onPress={() => handleRemove(f.id, nameOf(f))}>
+              <TouchableOpacity disabled={sending} onPress={() => handleRemove(f.id, nameOf(f))}>
                 <Text style={{ color: theme.textSecondary, fontSize: 12 }}>Remove</Text>
               </TouchableOpacity>
             </View>

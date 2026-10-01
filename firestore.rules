@@ -1,140 +1,130 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
+    // Identifies an authenticated player, including anonymous sessions.
+    function isSignedIn() { return request.auth != null; }
+    // Identifies the host without permitting ownership changes.
     function isHost(gameCode) {
-      return isSignedIn()
-        && get(/databases/$(database)/documents/games/$(gameCode)).data.hostUid == request.auth.uid;
+      return isSignedIn() && get(/databases/$(database)/documents/games/$(gameCode)).data.hostUid == request.auth.uid;
     }
-
+    // Identifies a player whose membership document exists, including someone who left their seat.
     function isMember(gameCode) {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(request.auth.uid));
+      return isSignedIn() && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(request.auth.uid));
     }
-
-    function gameIsActive(gameCode) {
-      return get(/databases/$(database)/documents/games/$(gameCode)).data.status != 'complete';
+    // Protects completed balances from subsequent game writes.
+    function gameIsActive(gameCode) { return getAfter(/databases/$(database)/documents/games/$(gameCode)).data.status != 'complete'; }
+    // Allows shared table reads only to its members and host.
+    function canReadTable(gameCode) { return isMember(gameCode) || isHost(gameCode); }
+    // Builds the deterministic relationship key used by both friend request directions.
+    function friendId(uid) {
+      return request.auth.uid < uid ? request.auth.uid + '_' + uid : uid + '_' + request.auth.uid;
     }
-
-    function friendshipMembersValid(m, fid) {
-      return m.size() == 2 && m[0] < m[1] && fid == m[0] + '_' + m[1];
+    // Limits private lifetime financial data to the owner and accepted friends.
+    function isAcceptedFriend(uid) {
+      return exists(/databases/$(database)/documents/friendships/$(friendId(uid)))
+        && get(/databases/$(database)/documents/friendships/$(friendId(uid))).data.status == 'accepted';
+    }
+    // Requires a relationship's key to match exactly its two sorted members.
+    function friendshipMembersValid(m, fid) { return m.size() == 2 && m[0] < m[1] && fid == m[0] + '_' + m[1]; }
+    // Validates whole chip units while avoiding unsafe JavaScript-sized amounts.
+    function validAmount(amount) { return amount is int && amount >= 0 && amount <= 9007199254740991; }
+    // Verifies a saved result against the immutable completed game and the owner's final balance.
+    function resultIsFinal(gameCode, uid) {
+      let game = get(/databases/$(database)/documents/games/$(gameCode)).data;
+      let player = get(/databases/$(database)/documents/games/$(gameCode)/players/$(uid)).data;
+      return game.status == 'complete' && game.pot == 0 && game.currentStreet == null && game.currentTurnSeatIndex == null
+        && request.resource.data.gameCode == gameCode
+        && request.resource.data.totalBuyIn == player.totalBuyIn
+        && request.resource.data.finalStack == player.stack
+        && request.resource.data.net == player.stack - player.totalBuyIn;
     }
 
     match /games/{gameCode} {
-      // Reading a game by code must work before the reader has joined it (join-by-code lookup).
-      allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid;
-      // In-game state (turn/pot/street) is advanced by whichever seated member is acting, or by the host for host-only
-      // controls. Ending the session is only allowed from a between-hands state, so a mid-hand pot can't be silently
-      // dropped from settlement math.
-      // hostUid is pinned to whatever create set it to. Every other field on this doc is writable by any seated
-      // member (submitAction/advanceStreet run as whoever is acting, not as the host), and without this clause
-      // that includes hostUid itself — any player at the table could promote themselves to host mid-session and
-      // take over Deal/Award Pot/Undo/End Session, the controls that decide what everyone gets paid.
-      allow update: if (isHost(gameCode) || isMember(gameCode))
+      // Point lookups keep join-by-code working, while listing every table is disallowed.
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.status == 'lobby' && request.resource.data.pot == 0
+        && request.resource.data.currentStreet == null && request.resource.data.currentTurnSeatIndex == null
+        && request.resource.data.seatCount is int && request.resource.data.seatCount >= 2 && request.resource.data.seatCount <= 9;
+      // Trusted members still execute betting transactions; completed sessions and host identity are immutable.
+      allow update: if canReadTable(gameCode) && resource.data.status != 'complete'
         && request.resource.data.hostUid == resource.data.hostUid
         && (request.resource.data.status != 'complete'
-            || (resource.data.currentTurnSeatIndex == null && resource.data.pot == 0));
+          || (isHost(gameCode) && resource.data.currentTurnSeatIndex == null && resource.data.currentStreet == null && resource.data.pot == 0));
       allow delete: if false;
 
-      // One doc per seat, used purely as an atomic uniqueness lock: claimSeat()/addGuestPlayer() create it inside a
-      // transaction before assigning that seatIndex to a player doc, so two people claiming the same empty seat at
-      // the same instant can't both win. leaveGame() deletes it to free the seat. Never read for gameplay logic —
-      // players/{id}.seatIndex remains the actual source of truth for turn order and rendering.
-      // Update is allowed under the same trust model as create/delete (self or host) rather than left at `if false`
-      // because swapSeats() needs it: a true swap deletes+recreates BOTH seats' lock docs in one transaction, and
-      // Firestore classifies a set() on a doc that already existed before the transaction as an update, not a
-      // create, even if a delete() on that same doc was also queued earlier in the same transaction.
       match /seats/{seatIndex} {
-        allow read: if isSignedIn();
-        allow create: if isSignedIn() && (request.resource.data.uid == request.auth.uid || isHost(gameCode));
-        allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isHost(gameCode));
-        allow update: if isSignedIn() && (resource.data.uid == request.auth.uid || isHost(gameCode));
+        allow read: if canReadTable(gameCode);
+        allow create: if isSignedIn() && gameIsActive(gameCode)
+          && (request.resource.data.uid == request.auth.uid || isHost(gameCode));
+        allow delete, update: if isSignedIn() && gameIsActive(gameCode)
+          && (resource.data.uid == request.auth.uid || isHost(gameCode));
       }
-
       match /players/{playerId} {
-        allow read: if isSignedIn();
-        // A player creates their own doc on join; the host may create guest docs for players without a phone.
-        allow create: if isSignedIn() && (playerId == request.auth.uid || isHost(gameCode));
-        // Any seated member may update ANY player's doc, not just their own — submitAction() is a single transaction
-        // triggered by whoever's turn it is, and it legitimately writes other players' docs as a side effect (folding
-        // to a heads-up winner pays out the OTHER player's stack; a raise/all-in that reopens action clears
-        // hasActedThisStreet on every OTHER active player). Restricting this to self-only breaks real two-device games
-        // the moment a non-host player takes an action that touches anyone else's doc. Blocked once the session is
-        // complete, so a late rebuy can't silently corrupt a result another player's client has already recorded.
-        allow update: if isSignedIn() && (isMember(gameCode) || isHost(gameCode)) && gameIsActive(gameCode);
+        // Self lookups may return a missing doc during a first join; table-wide reads require membership.
+        allow get: if isSignedIn() && (playerId == request.auth.uid || canReadTable(gameCode));
+        allow list: if canReadTable(gameCode);
+        allow create: if isSignedIn() && gameIsActive(gameCode)
+          && (playerId == request.auth.uid || isHost(gameCode));
+        allow update: if canReadTable(gameCode) && gameIsActive(gameCode);
         allow delete: if false;
       }
-
       match /actions/{actionId} {
-        allow read: if isSignedIn();
-        allow create: if isMember(gameCode) || isHost(gameCode);
+        allow read: if canReadTable(gameCode);
+        allow create: if canReadTable(gameCode) && gameIsActive(gameCode);
         allow update, delete: if false;
       }
-
-      // A self-service rebuy request that must be approved by the host before it touches anyone's stack.
       match /rebuyRequests/{requestId} {
-        allow read: if isSignedIn();
-        allow create: if isSignedIn()
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.status == 'pending'
-          && request.resource.data.amount is number
-          && request.resource.data.amount > 0
-          && gameIsActive(gameCode);
-        allow update: if isHost(gameCode)
-          && resource.data.status == 'pending'
-          && request.resource.data.uid == resource.data.uid
-          && request.resource.data.amount == resource.data.amount
-          && (request.resource.data.status == 'approved' || request.resource.data.status == 'denied');
+        allow get: if isHost(gameCode) || (isSignedIn() && (requestId == request.auth.uid || resource.data.uid == request.auth.uid));
+        allow list: if isHost(gameCode) || (isSignedIn() && resource.data.uid == request.auth.uid);
+        allow create: if isMember(gameCode) && gameIsActive(gameCode)
+          && request.resource.data.uid == request.auth.uid && request.resource.data.status == 'pending'
+          && validAmount(request.resource.data.amount) && request.resource.data.amount > 0;
+        allow update: if gameIsActive(gameCode) && (
+          (isHost(gameCode) && resource.data.status == 'pending'
+            && request.resource.data.uid == resource.data.uid && request.resource.data.amount == resource.data.amount
+            && (request.resource.data.status == 'approved' || request.resource.data.status == 'denied'))
+          || (isMember(gameCode) && requestId == request.auth.uid && resource.data.uid == request.auth.uid
+            && resource.data.status != 'pending' && request.resource.data.uid == request.auth.uid
+            && request.resource.data.status == 'pending' && validAmount(request.resource.data.amount) && request.resource.data.amount > 0));
         allow delete: if false;
       }
     }
-
-    // Mirrors each user's displayName/photoURL/lifetime stats outside any single game, so friends/leaderboard can
-    // look up a player's profile without needing a shared game doc. `list` is capped to single-result lookups
-    // (e.g. friend-code uniqueness checks) so this can't be used to bulk-scrape everyone's financial stats.
     match /users/{uid} {
-      allow get: if isSignedIn();
-      allow list: if isSignedIn() && request.query.limit <= 1;
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAcceptedFriend(uid));
+      allow list: if false;
       allow write: if isSignedIn() && request.auth.uid == uid;
-
       match /sessionResults/{gameCode} {
         allow read: if isSignedIn() && request.auth.uid == uid;
-        allow write: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && request.auth.uid == uid && resultIsFinal(gameCode,uid);
+        allow delete: if false;
       }
     }
-
-    // One doc per friend relationship, keyed by the two members' sorted uids joined with '_'. A request starts
-    // 'pending' (only the non-requester may accept it); delete is how both decline and unfriend work, freeing
-    // the deterministic id for a clean future request between the same pair.
+    match /publicProfiles/{uid} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['displayName','photoURL','hasAccount'])
+        && request.resource.data.displayName is string && request.resource.data.hasAccount is bool
+        && (request.resource.data.photoURL == null || request.resource.data.photoURL is string);
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+    match /friendCodes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn() && resource.data.uid == request.auth.uid && request.resource.data == resource.data;
+      allow delete: if false;
+    }
     match /friendships/{friendshipId} {
-      // `resource` is null when the requested document doesn't exist, and reaching into `resource.data` on null is
-      // an evaluation error that denies the read outright. Without the null guard, sendFriendRequest()'s
-      // "does a relationship already exist?" getDoc() — which by definition targets a doc that usually does NOT
-      // exist yet — failed with permission-denied before it could ever reach the setDoc, so a first friend request
-      // between any two people could never be sent. A miss still returns nothing; only existence is observable,
-      // and only to someone who already knows both uids (the doc id is the two sorted uids).
       allow read: if isSignedIn() && (resource == null || request.auth.uid in resource.data.members);
-
-      allow create: if isSignedIn()
-        && request.auth.uid in request.resource.data.members
-        && friendshipMembersValid(request.resource.data.members, friendshipId)
-        && request.resource.data.requestedBy == request.auth.uid
-        && request.resource.data.status == 'pending';
-
-      allow update: if isSignedIn()
-        && request.auth.uid in resource.data.members
-        && request.resource.data.members == resource.data.members
-        && request.resource.data.requestedBy == resource.data.requestedBy
-        && resource.data.status == 'pending'
-        && request.resource.data.status == 'accepted'
-        && request.auth.uid != resource.data.requestedBy;
-
+      allow create: if isSignedIn() && request.auth.uid in request.resource.data.members
+        && friendshipMembersValid(request.resource.data.members,friendshipId)
+        && request.resource.data.requestedBy == request.auth.uid && request.resource.data.status == 'pending';
+      allow update: if isSignedIn() && request.auth.uid in resource.data.members
+        && request.resource.data.members == resource.data.members && request.resource.data.requestedBy == resource.data.requestedBy
+        && resource.data.status == 'pending' && request.resource.data.status == 'accepted' && request.auth.uid != resource.data.requestedBy;
       allow delete: if isSignedIn() && request.auth.uid in resource.data.members;
     }
   }

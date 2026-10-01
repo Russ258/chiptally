@@ -3,7 +3,7 @@
     "name": "ChipTally",
     "slug": "chiptally",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "icon": "./assets/app-icon.png",
@@ -18,7 +18,8 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSPhotoLibraryUsageDescription": "ChipTally uses your photo library to set a profile picture."
-      }
+      },
+      "requireFullScreen": true
     },
     "android": {
       "adaptiveIcon": {
@@ -39,6 +40,15 @@
     },
     "updates": {
       "url": "https://u.expo.dev/955760de-8ba3-4880-9ba8-d6dd89e573e4"
-    }
+    },
+    "scheme": "chiptally",
+    "plugins": [
+      [
+        "expo-screen-orientation",
+        {
+          "initialOrientation": "PORTRAIT_UP"
+        }
+      ]
+    ]
   }
 }

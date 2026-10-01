@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, FlatList } from 'react-native';
 import { collection, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
+import { useLiveGame } from '../hooks/useLiveGame';
+import LoadState from '../components/LoadState';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   groupActionsByHand, formatActionLine, getBiggestPot, sortActionLog, excludeUndoneActions,
@@ -12,25 +14,24 @@ export default function HandHistoryScreen({ route }) {
   const { gameCode } = route.params;
   const { theme } = useTheme();
   const [actions, setActions] = useState([]);
-  const [players, setPlayers] = useState([]);
+  const { players, error: gameError, retry: retryGame, loading: gameLoading } = useLiveGame(gameCode);
+  const [loadError, setLoadError] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    setLoadError(null);
+    setLoading(true);
     const q = query(collection(db, 'games', gameCode, 'actions'), orderBy('createdAt', 'asc'));
     const unsub = onSnapshot(q, (snap) => {
       // The query's orderBy gets the coarse ordering; sortActionLog fixes what it can't — same-commit ties and
       // not-yet-acked writes whose createdAt is still null locally. excludeUndoneActions then hides anything the
       // host has taken back, so the history reads as what actually happened at the table.
+      setLoading(false);
       setActions(excludeUndoneActions(sortActionLog(snap.docs.map((d) => ({ id: d.id, ...d.data() })))));
-    });
+    }, (error) => { setLoadError(error); setLoading(false); });
     return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'games', gameCode, 'players'), (snap) => {
-      setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-    });
-    return unsub;
-  }, [gameCode]);
+  }, [gameCode, attempt]);
 
   const playersBySeat = {};
   players.forEach((p) => {
@@ -39,6 +40,8 @@ export default function HandHistoryScreen({ route }) {
 
   const hands = groupActionsByHand(actions);
   const biggestPot = getBiggestPot(actions);
+
+  if (loadError || gameError || loading || gameLoading) return <LoadState error={loadError || gameError} message="Loading hand history…" onRetry={() => { retryGame(); setAttempt((value) => value + 1); }} />;
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>

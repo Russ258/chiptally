@@ -5,9 +5,10 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
-    "ios": "expo run:ios",
+    "ios": "node scripts/native-build.cjs",
     "web": "expo start --web",
-    "test": "jest"
+    "test": "jest",
+    "test:emulator": "firebase emulators:exec --only auth,firestore,storage --project demo-chiptally \"node test/emulator.cjs\""
   },
   "dependencies": {
     "@expo-google-fonts/playfair-display": "^0.4.2",

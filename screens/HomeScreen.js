@@ -1,14 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Switch, KeyboardAvoidingView, Platform,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Switch, KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { serverTimestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from '../firebase';
+import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
 import { saveProfile } from '../lib/profile';
+import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { generateUniqueGameCode } from '../lib/gameCode';
+import { createGameWithCode, joinGameByCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
 import {
   DEFAULT_SEAT_COUNT, DEFAULT_SMALL_BLIND, DEFAULT_BIG_BLIND, DEFAULT_BUY_IN, DEFAULT_STRADDLE_MULTIPLIER,
@@ -22,6 +24,7 @@ const INTRO_DISMISSED_KEY = 'chiptally:introDismissed';
 export default function HomeScreen({ navigation }) {
   const { user, refreshUser } = useAuth();
   const { theme } = useTheme();
+  const { alert } = useDialog();
   const [mode, setMode] = useState('idle'); // 'idle' | 'create' | 'join'
   const [showIntro, setShowIntro] = useState(false);
 
@@ -74,35 +77,26 @@ export default function HomeScreen({ navigation }) {
   // Validates and creates a new game doc plus the host's own player doc, then navigates into the Lobby.
   const createGame = async () => {
     if (!hostName.trim()) {
-      Alert.alert('Missing name', 'Enter a display name.');
+      alert('Missing name', 'Enter a display name.');
       return;
     }
-    const sb = parseInt(smallBlind, 10);
-    const bb = parseInt(bigBlind, 10);
-    const buyInAmt = parseInt(buyIn, 10);
-    const straddleAmt = parseInt(straddleAmount, 10);
-    if (!sb || !bb || sb <= 0 || bb <= 0 || bb <= sb) {
-      Alert.alert('Invalid blinds', 'Big blind must be greater than small blind, both greater than 0.');
-      return;
-    }
-    if (!buyInAmt || buyInAmt <= 0) {
-      Alert.alert('Invalid buy-in', 'Enter a default buy-in amount greater than 0.');
-      return;
-    }
-    if (straddleEnabled && (!straddleAmt || straddleAmt <= bb)) {
-      Alert.alert('Invalid straddle', 'Straddle amount must be greater than the big blind.');
-      return;
-    }
-    const chipDenominations = chipDenoms.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => n > 0);
-    if (chipDenominations.length === 0) {
-      Alert.alert('Invalid chip denominations', 'Enter at least one positive number, separated by commas.');
+    let sb, bb, buyInAmt, straddleAmt, chipDenominations;
+    try {
+      sb = parseChipAmount(smallBlind, { label: 'Small blind' });
+      bb = parseChipAmount(bigBlind, { label: 'Big blind' });
+      buyInAmt = parseChipAmount(buyIn, { label: 'Buy-in' });
+      straddleAmt = straddleEnabled ? parseChipAmount(straddleAmount, { label: 'Straddle' }) : 0;
+      chipDenominations = parseChipDenominations(chipDenoms);
+      if (bb <= sb) throw new Error('Big blind must be greater than small blind.');
+      if (straddleEnabled && straddleAmt < bb * 2) throw new Error('Straddle must be at least twice the big blind.');
+    } catch (e) {
+      alert('Invalid amount', e.message);
       return;
     }
 
     setCreating(true);
     try {
-      const code = await generateUniqueGameCode();
-      await setDoc(doc(db, 'games', code), {
+      const code = await createGameWithCode(user.uid, {
         hostUid: user.uid,
         status: 'lobby',
         seatCount,
@@ -124,12 +118,11 @@ export default function HomeScreen({ navigation }) {
         pot: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-      await setDoc(doc(db, 'games', code, 'players', user.uid), buildPlayerDoc(hostName.trim(), { photoURL: user.photoURL || null }));
+      }, buildPlayerDoc(hostName.trim(), { photoURL: user.photoURL || null }));
       await adoptNameIfUnset(hostName.trim());
       navigation.navigate('Lobby', { gameCode: code });
     } catch (e) {
-      Alert.alert('Error', e.message);
+      alert('Error', e.message);
     } finally {
       setCreating(false);
     }
@@ -139,38 +132,20 @@ export default function HomeScreen({ navigation }) {
   const joinGame = async () => {
     const code = joinCode.trim().toUpperCase();
     if (!code) {
-      Alert.alert('Missing code', 'Enter a game code.');
+      alert('Missing code', 'Enter a game code.');
       return;
     }
     if (!joinName.trim()) {
-      Alert.alert('Missing name', 'Enter a display name.');
+      alert('Missing name', 'Enter a display name.');
       return;
     }
     setJoining(true);
     try {
-      const gameSnap = await getDoc(doc(db, 'games', code));
-      if (!gameSnap.exists()) {
-        Alert.alert('Not found', 'No game with that code.');
-        return;
-      }
-      if (gameSnap.data().status === 'complete') {
-        Alert.alert('Game ended', 'This game has already ended.');
-        return;
-      }
-      const playerRef = doc(db, 'games', code, 'players', user.uid);
-      const playerSnap = await getDoc(playerRef);
-      const trimmedName = joinName.trim();
-      if (!playerSnap.exists()) {
-        await setDoc(playerRef, buildPlayerDoc(trimmedName, { photoURL: user.photoURL || null }));
-      } else if (playerSnap.data().displayName !== trimmedName) {
-        // Rejoining with a different typed name (a nickname change, a typo fix, someone else's phone last time)
-        // used to be silently dropped — the old doc's name just stuck around forever.
-        await updateDoc(playerRef, { displayName: trimmedName });
-      }
+      const status = await joinGameByCode(code, user.uid, joinName.trim(), user.photoURL);
       await adoptNameIfUnset(trimmedName);
-      navigation.navigate('Lobby', { gameCode: code });
+      navigation.navigate(status === 'complete' ? 'Settlement' : 'Lobby', { gameCode: code });
     } catch (e) {
-      Alert.alert('Error', e.message);
+      alert('Error', e.message);
     } finally {
       setJoining(false);
     }
@@ -280,7 +255,7 @@ export default function HomeScreen({ navigation }) {
               value={chipDenoms} onChangeText={setChipDenoms} placeholder="e.g. 2, 4, 10, 20" placeholderTextColor={theme.textSecondary}
             />
             <Text style={[styles.hint, { color: theme.textSecondary }]}>
-              Comma-separated. Whatever currency you're playing in — set these to match.
+              Whole chip units, comma-separated. Whatever currency you're playing in — set these to match.
             </Text>
 
             <View style={styles.switchRow}>

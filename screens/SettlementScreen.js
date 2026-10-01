@@ -1,8 +1,12 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Share, Modal } from 'react-native';
-import { collection, onSnapshot, doc, getDoc, getDocs, query, orderBy } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocsFromServer, query, orderBy } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useTheme } from '../contexts/ThemeContext';
+import { useLiveGame } from '../hooks/useLiveGame';
+import LoadState from '../components/LoadState';
+import { checkChipConservation } from '../lib/pokerLogic';
+import { useDialog } from '../contexts/DialogContext';
 import { useAuth } from '../contexts/AuthContext';
 import { calcSettlement } from '../lib/settlement';
 import { recordSessionResult } from '../lib/leaderboard';
@@ -17,9 +21,15 @@ export default function SettlementScreen({ route, navigation }) {
   const { gameCode } = route.params;
   const { theme } = useTheme();
   const { user } = useAuth();
-  const [game, setGame] = useState(null);
-  const [players, setPlayers] = useState([]);
-  const [playersConfirmed, setPlayersConfirmed] = useState(false);
+  const { alert } = useDialog();
+  const { game, players, gameConfirmed, playersConfirmed, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
+  const [saveStatus, setSaveStatus] = useState('idle');
+  const [saveAttempt, setSaveAttempt] = useState(0);
+  const [actionsError, setActionsError] = useState(null);
+  const [actionsAttempt, setActionsAttempt] = useState(0);
+  const savingRef = useRef(false);
+  const settlementReady = gameConfirmed && playersConfirmed && game?.status === 'complete' && game.pot === 0
+    && !game.currentStreet && game.currentTurnSeatIndex == null && checkChipConservation(game, players);
   const [connectedUids, setConnectedUids] = useState(new Set());
   const [addableAccounts, setAddableAccounts] = useState(new Set());
   const [sentRequests, setSentRequests] = useState(new Set());
@@ -29,43 +39,25 @@ export default function SettlementScreen({ route, navigation }) {
   const fetchedFriendDataRef = useRef(false);
   const fetchedActionsRef = useRef(false);
 
-  useEffect(() => {
-    const unsub = onSnapshot(doc(db, 'games', gameCode), (snap) => {
-      if (snap.exists()) setGame({ id: snap.id, ...snap.data() });
-    });
-    return unsub;
-  }, [gameCode]);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'games', gameCode, 'players'), (snap) => {
-      setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      // Firestore serves the first emission from the local cache when it has one, and a cached read can predate
-      // the final pot award. Everything on this screen is money, and recordSessionResult() writes a permanent,
-      // idempotent lifetime-net row from it — one that can never be corrected once written — so that write waits
-      // for a snapshot the server has actually confirmed, with no local writes still in flight.
-      if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) setPlayersConfirmed(true);
-    });
-    return unsub;
-  }, [gameCode]);
-
   // Session stats only need a one-time read (the session's over, the log won't change) rather than a live
   // subscription — a plain getDocs is enough and avoids an unnecessary open listener on a finished game.
   useEffect(() => {
-    if (fetchedActionsRef.current) return;
+    if (!settlementReady || fetchedActionsRef.current) return;
     fetchedActionsRef.current = true;
     (async () => {
       try {
         const q = query(collection(db, 'games', gameCode, 'actions'), orderBy('createdAt', 'asc'));
-        const snap = await getDocs(q);
+        const snap = await getDocsFromServer(q);
         // Same-commit entries tie on createdAt, so sortActionLog applies the seq tiebreaker — computeVpipPfr
         // reads each player's FIRST preflop action per hand, which is only meaningful on a correctly ordered log.
         // excludeUndoneActions then drops anything the host took back, so an undone fold can't score.
         setActions(excludeUndoneActions(sortActionLog(snap.docs.map((d) => ({ id: d.id, ...d.data() })))));
       } catch (e) {
-        console.warn('[chiptally] failed to load session stats', e);
+        fetchedActionsRef.current = false;
+        setActionsError(e);
       }
     })();
-  }, [gameCode]);
+  }, [gameCode, settlementReady, actionsAttempt]);
 
   const { net, payments } = calcSettlement(players);
   const nameOf = (id) => players.find((p) => p.id === id)?.displayName || 'Unknown';
@@ -76,24 +68,29 @@ export default function SettlementScreen({ route, navigation }) {
   const vpipPfr = actions.length > 0 ? computeVpipPfr(actions) : [];
   const showdownWinRate = actions.length > 0 ? computeShowdownWinRate(actions, players) : [];
 
-  // Records this device's own result exactly once per session (idempotent server-side too, this ref just
-  // avoids a redundant transaction call on every re-render).
+  // Resets per-session recording state when a different identity or game is opened.
   useEffect(() => {
-    if (recordedRef.current || !user || players.length === 0 || !playersConfirmed) return;
-    const me = players.find((p) => p.id === user.uid);
-    if (!me) return;
-    recordedRef.current = true;
-    recordSessionResult(gameCode, user.uid, {
-      net: net[user.uid] || 0,
-      totalBuyIn: me.totalBuyIn,
-      finalStack: me.stack,
-    }).catch((e) => console.warn('[chiptally] failed to record session result', e));
-  }, [players, playersConfirmed, user, gameCode]);
+    recordedRef.current = false;
+    fetchedFriendDataRef.current = false;
+    fetchedActionsRef.current = false;
+    setSaveStatus('idle');
+  }, [gameCode, user?.uid]);
+
+  // Saves only confirmed final results and leaves a visible retry path after a temporary failure.
+  useEffect(() => {
+    if (!settlementReady || recordedRef.current || savingRef.current || !user || !players.some((p) => p.id === user.uid)) return;
+    savingRef.current = true;
+    setSaveStatus('saving');
+    recordSessionResult(gameCode, user.uid).then(() => {
+      recordedRef.current = true;
+      setSaveStatus('saved');
+    }).catch(() => setSaveStatus('error')).finally(() => { savingRef.current = false; });
+  }, [settlementReady, gameCode, user?.uid, saveAttempt]);
 
   // Figures out who's already connected (any status) and who else at this table could be added as a friend —
   // real accounts only, one shared friendships query instead of a point-read per other player.
   useEffect(() => {
-    if (fetchedFriendDataRef.current || !user || players.length === 0) return;
+    if (!settlementReady || fetchedFriendDataRef.current || !user || players.length === 0) return;
     fetchedFriendDataRef.current = true;
     (async () => {
       try {
@@ -105,7 +102,7 @@ export default function SettlementScreen({ route, navigation }) {
         const others = players.filter((p) => p.id !== user.uid && !p.id.startsWith('guest_'));
         const addable = new Set();
         await Promise.all(others.map(async (p) => {
-          const snap = await getDoc(doc(db, 'users', p.id));
+          const snap = await getDoc(doc(db, 'publicProfiles', p.id));
           if (snap.data()?.hasAccount) addable.add(p.id);
         }));
         setAddableAccounts(addable);
@@ -113,7 +110,7 @@ export default function SettlementScreen({ route, navigation }) {
         console.warn('[chiptally] failed to load friend data', e);
       }
     })();
-  }, [players, user]);
+  }, [settlementReady, players, user]);
 
   const handleAddFriend = async (otherUid) => {
     if (!user) return;
@@ -121,7 +118,8 @@ export default function SettlementScreen({ route, navigation }) {
     try {
       await sendFriendRequest(user.uid, otherUid);
     } catch (e) {
-      console.warn('[chiptally] failed to send friend request', e);
+      setSentRequests((current) => { const next = new Set(current); next.delete(otherUid); return next; });
+      alert('Request failed', e.message);
     }
   };
 
@@ -138,8 +136,13 @@ export default function SettlementScreen({ route, navigation }) {
     } else {
       payments.forEach((p) => lines.push(`${nameOf(p.from)} pays ${nameOf(p.to)} $${p.amount.toFixed(0)}`));
     }
-    Share.share({ message: lines.join('\n') });
+    Share.share({ message: lines.join('\n') }).catch((e) => alert('Could not share', e.message));
   };
+
+  if (loadError || !game) return <LoadState error={loadError} onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
+  if (game.status !== 'complete') return <LoadState error={new Error('This session has not ended yet.')} onHome={() => navigation.replace('GameTable', { gameCode })} />;
+  if (!gameConfirmed || !playersConfirmed) return <LoadState message="Confirming final balances…" onHome={() => navigation.navigate('Home')} />;
+  if (!settlementReady) return <LoadState error={new Error('The final stacks and buy-ins do not balance. Payments are unavailable until this is resolved.')} onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
 
   return (
     <ScrollView style={[styles.container, { backgroundColor: theme.background }]} contentContainerStyle={styles.scroll}>
@@ -148,6 +151,13 @@ export default function SettlementScreen({ route, navigation }) {
         Game #{gameCode}{game ? ` · ${game.currentHandNumber} hand${game.currentHandNumber === 1 ? '' : 's'} played` : ''}
       </Text>
 
+      {saveStatus === 'saving' && <Text style={{ color: theme.textSecondary, textAlign: 'center', marginBottom: 14 }}>Saving your result…</Text>}
+      {saveStatus === 'error' && <TouchableOpacity accessibilityRole="button" onPress={() => setSaveAttempt((value) => value + 1)} style={{ minHeight: 48, justifyContent: 'center' }}>
+        <Text style={{ color: theme.red, textAlign: 'center' }}>Your result could not be saved. Tap to retry.</Text>
+      </TouchableOpacity>}
+      {!!actionsError && <TouchableOpacity accessibilityRole="button" onPress={() => { setActionsError(null); setActionsAttempt((value) => value + 1); }} style={{ minHeight: 48, justifyContent: 'center' }}>
+        <Text style={{ color: theme.red, textAlign: 'center' }}>Session stats could not load. Tap to retry.</Text>
+      </TouchableOpacity>}
       <View style={[styles.tableHeader, { borderBottomColor: theme.border }]}>
         <Text style={[styles.th, { flex: 2, color: theme.textSecondary }]}>Player</Text>
         <Text style={[styles.th, { color: theme.textSecondary }]}>Buy-in</Text>

@@ -15,7 +15,7 @@ function clampRaise(amount, minRaiseTotal, maxRaiseTotal) {
 // jumping straight to a fixed target) and small step arrows for nudging the total by the smallest denomination.
 export default function ActionBar({
   toCall, canCheck, myStack, myStreetBet, minRaiseTotal, maxRaiseTotal, chipDenominations,
-  canStraddle, straddleAmount, busy,
+  canStraddle, straddleAmount, busy, raiseAllowed = true, allInAllowed = true,
   onFold, onCheck, onCall, onRaise, onAllIn, onStraddle,
 }) {
   const { theme } = useTheme();
@@ -26,7 +26,7 @@ export default function ActionBar({
   const step = chipDenominations && chipDenominations.length > 0 ? chipDenominations[0] : 1;
   // computeMinRaiseTotal caps the minimum at the player's own all-in total, so these being equal means the
   // smallest legal raise IS their entire stack — there's no raise to dial in, only All-In.
-  const canRaise = maxRaiseTotal > minRaiseTotal;
+  const canRaise = raiseAllowed && maxRaiseTotal > minRaiseTotal;
 
   const openRaisePanel = () => {
     setRaiseValue(minRaiseTotal);
@@ -140,13 +140,13 @@ export default function ActionBar({
         >
           <Text style={[styles.btnText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Raise</Text>
           {!canRaise && (
-            <Text style={[styles.btnSubText, { color: theme.textSecondary }]}>all-in only</Text>
+            <Text style={[styles.btnSubText, { color: theme.textSecondary }]}>{raiseAllowed ? 'all-in only' : 'call or fold'}</Text>
           )}
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, busy && styles.btnDisabled]}
+          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, (busy || !allInAllowed) && styles.btnDisabled]}
           onPress={onAllIn}
-          disabled={busy}
+          disabled={busy || !allInAllowed}
         >
           <Text style={[styles.btnText, { color: theme.badgeBB, fontFamily: displayFont, fontWeight: 'normal' }]}>All-In</Text>
         </TouchableOpacity>

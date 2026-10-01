@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
 import { displayFont } from '../theme/fonts';
 
+import JoinScreen from '../screens/JoinScreen';
 import HomeScreen from '../screens/HomeScreen';
 import LobbyScreen from '../screens/LobbyScreen';
 import GameTableScreen from '../screens/GameTableScreen';
@@ -77,6 +78,7 @@ export default function AppNavigator() {
         component={HomeScreen}
         options={({ navigation }) => ({ title: 'ChipTally', headerRight: () => <HomeHeaderRight navigation={navigation} /> })}
       />
+      <Stack.Screen name="Join" component={JoinScreen} options={{ title: 'Join Game' }} />
       <Stack.Screen name="Lobby" component={LobbyScreen} options={{ title: 'Lobby' }} />
       <Stack.Screen name="GameTable" component={GameTableScreen} options={{ title: 'Table', headerShown: false }} />
       <Stack.Screen name="Settlement" component={SettlementScreen} options={{ title: 'Settlement' }} />
