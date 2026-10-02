@@ -29,6 +29,7 @@ const linking = {
       HandHistory: 'history/:gameCode',
       Profile: 'profile',
       Friends: 'friends',
+      Sessions: 'sessions',
       Leaderboard: 'leaderboard',
     },
   },

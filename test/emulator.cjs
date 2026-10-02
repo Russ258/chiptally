@@ -39,6 +39,7 @@ function modules(context) {
     // Resolves local helpers and the SDK while keeping production credentials out of the test process.
     function resolve(dependency) {
       if (dependency === '../firebase') return context;
+      if (dependency === '@react-native-async-storage/async-storage') return { getItem: async () => null, setItem: async () => undefined };
       if (dependency.startsWith('./')) return load(dependency.slice(2));
       return require(dependency);
     }
@@ -78,6 +79,15 @@ async function main() {
   await check('join-by-code works before table read permission', async () => {
     await memberLoad('gameCode').joinGameByCode(code,member.uid,'Member',null);
     assert.equal((await firestore.getDocs(firestore.collection(member.db,'games',code,'players'))).size,2);
+  });
+  await check('session references persist and remain private to their owner', async () => {
+    await hostLoad('sessions').rememberSession(host.uid,code);
+    const sessions=await hostLoad('sessions').fetchMySessions(host.uid);
+    assert.equal(sessions.length,1);
+    assert.equal(sessions[0].gameCode,code);
+    assert.equal(hostLoad('sessions').sessionRoute(sessions[0]),'Lobby');
+    await denied(() => firestore.getDocs(firestore.collection(stranger.db,'users',host.uid,'sessionLinks')));
+    await denied(() => firestore.setDoc(firestore.doc(stranger.db,'users',stranger.uid,'sessionLinks',code),{gameCode:code,visitedAt:firestore.serverTimestamp()}));
   });
   await check('strangers cannot list games, players, actions, or seats', async () => {
     await denied(() => firestore.getDocs(firestore.collection(stranger.db,'games')));
@@ -137,6 +147,13 @@ async function main() {
     assert.equal((await firestore.getDoc(firestore.doc(member.db,'users',member.uid))).data().totalNet,4);
     await denied(() => firestore.updateDoc(firestore.doc(host.db,'games',code),{status:'active'}));
     await denied(() => firestore.updateDoc(firestore.doc(member.db,'games',code,'players',member.uid),{stack:999}));
+  });
+  await check('history discovers completed results and removes them from resume choices', async () => {
+    const sessions=await hostLoad('sessions').fetchMySessions(host.uid);
+    assert.equal(sessions.length,1);
+    assert.equal(sessions[0].status,'complete');
+    assert.equal(hostLoad('sessions').sessionRoute(sessions[0]),'Settlement');
+    assert.equal(sessions[0].net,-2);
   });
   await check('private totals require accepted friendship; public identity has no totals', async () => {
     await hostLoad('profile').syncPublicProfile(host.auth.currentUser);

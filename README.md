@@ -45,4 +45,10 @@ Session results are derived from the completed game’s stored player balances. 
 
 ## Before release
 
-Verify actual iPhone/iPad orientation, Android back-button dismissal, small-screen layouts, and two-device gameplay with a real staging project. The local emulator checks prove the tested rules and SDK flows, not real-device networking or App Store readiness. New features such as Resume Game, Past Sessions, password reset, account deletion and the Midnight room redesign are outside this bug-fix pass.
+Verify actual iPhone/iPad orientation, Android back-button dismissal, small-screen layouts, and two-device gameplay with a real staging project. The local emulator checks prove the tested rules and SDK flows, not real-device networking or App Store readiness. New features such as password reset and account deletion are outside this bug-fix pass.
+
+## Sessions and table controls
+
+Home offers Resume game for known open tables, and Past sessions links to final results, settlement and hand history. Session references are stored privately under `users/{uid}/sessionLinks/{gameCode}`, with a local fallback cache tied to the same identity. Existing saved results are included; older games without a saved result or link appear after being reopened by code. Leaving the table for Home keeps the seat and chips; leaving the seat remains a separate confirmed action.
+
+The table menu groups history, appearance/orientation, rebuys, undo, break and end-session controls. Tap a host-managed guest seat for its chip controls. A separate raise builder previews the contribution and remaining stack before confirmation. Landscape phones show two to nine fixed seats around a textured indigo felt table, with circular profiles, stack amounts, separate on-felt bets and a compact action dock. Portrait keeps a readable roster; unusually short or narrow viewports can scroll the board rather than hide seats or shrink touch targets. Deploy the additional owner-only session-link rules with the updated client.

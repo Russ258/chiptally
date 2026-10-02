@@ -1,13 +1,15 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, SafeAreaView, ScrollView, Platform,
+  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, SafeAreaView, ScrollView, Platform, useWindowDimensions,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useLiveGame } from '../hooks/useLiveGame';
+import { useSessionLink } from '../hooks/useSessionLink';
 import LoadState from '../components/LoadState';
 import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
@@ -17,6 +19,10 @@ import { monoFont, displayFont } from '../theme/fonts';
 import Seat from '../components/Seat';
 import PotDisplay from '../components/PotDisplay';
 import ActionBar from '../components/ActionBar';
+import Button from '../components/Button';
+import Sheet from '../components/Sheet';
+import TableBoard from '../components/TableBoard';
+import ThemeToggle from '../components/ThemeToggle';
 import AwardPotModal from '../components/AwardPotModal';
 import { canStraddle, checkChipConservation, computeMinRaiseTotal, canPlayerRaise, captureGameState } from '../lib/pokerLogic';
 import { DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
@@ -24,39 +30,6 @@ import {
   submitAction, advanceStreet, startHand, awardPot, rebuy, requestRebuy, approveRebuy, denyRebuy,
   claimSeat, leaveGame, setBreak, undoLastAction, endSession,
 } from '../lib/firestoreTransactions';
-
-// Computes the top-left position for seat `index` of `total`, arranged evenly around an ellipse centered in a
-// container of the given size — flatter than tall (radiusY < radiusX) to suit a landscape phone. Returns the
-// CARD's top-left corner (already offset by half its own size), not the raw point on the ellipse, so callers can
-// position a card directly with no further transform math.
-//
-// Each seat sits at the center of its own slice of the circle (not a slice edge) and the whole ring is rotated
-// 22° off vertical. Both choices exist to keep seats away from due-north/due-south: a card centered exactly above
-// or below the pot has ~0 horizontal offset, so on a short landscape viewport (where the pot's own text stack
-// already eats most of the vertical room) it has nowhere to go but straight into the pot — confirmed happening
-// with 3 seated players on a 375px-tall viewport. Off the poles, a seat's horizontal offset gives it room to clear
-// the pot even when clamped to the container's top/bottom edge.
-function seatPosition(index, total, containerWidth, containerHeight, seatWidth, seatHeight) {
-  const poleAvoidanceOffset = (22 * Math.PI) / 180;
-  const angle = (2 * Math.PI * (index + 0.5)) / total - Math.PI / 2 + poleAvoidanceOffset;
-  // Must match the `rail` style's inset percentages below (left/right: 6%, top/bottom: 0 — no vertical overflow,
-  // so the rail can never poke past the body container into the header above or the button row below) so seats
-  // sit centered ON the rail line instead of floating inside it — radiusX = (100% - 6% - 6%) / 2, radiusY = 100% / 2.
-  const radiusX = containerWidth * 0.44;
-  const radiusY = containerHeight * 0.5;
-  const cx = containerWidth / 2;
-  const cy = containerHeight / 2;
-  const rawLeft = cx + radiusX * Math.cos(angle) - seatWidth / 2;
-  const rawTop = cy + radiusY * Math.sin(angle) - seatHeight / 2;
-  // Clamp fully inside the container — on a short landscape viewport a tall seat card positioned near the top/
-  // bottom of the ellipse can otherwise get a negative offset and render partly or fully outside the visible
-  // area (confirmed happening on a 375px-tall viewport with 3 seats at the 1.15x scale). Clamping means seats
-  // bunch up slightly near the edges in that extreme case instead of disappearing.
-  return {
-    left: Math.max(0, Math.min(rawLeft, containerWidth - seatWidth)),
-    top: Math.max(0, Math.min(rawTop, containerHeight - seatHeight)),
-  };
-}
 
 // Formats a millisecond duration as a compact "1h 23m" / "23m" clock-reading for the header's session-length stat.
 function formatElapsed(ms) {
@@ -68,10 +41,12 @@ function formatElapsed(ms) {
 
 export default function GameTableScreen({ route, navigation }) {
   const { gameCode } = route.params;
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const { user } = useAuth();
   const { theme } = useTheme();
   const { alert } = useDialog();
   const { game, players, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
+  useSessionLink(user.uid, gameCode, players.some((player) => player.id === user.uid));
   const [awardModalVisible, setAwardModalVisible] = useState(false);
   const awardStateRef = useRef(null);
   const [rebuyModalVisible, setRebuyModalVisible] = useState(false);
@@ -88,6 +63,8 @@ export default function GameTableScreen({ route, navigation }) {
   const busyRef = useRef(false);
   const [requestError, setRequestError] = useState(null);
   const [requestAttempt, setRequestAttempt] = useState(0);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [guestMenuId, setGuestMenuId] = useState(null);
   const [bodySize, setBodySize] = useState({ width: 0, height: 0 });
   const [tableOrientation, setTableOrientation] = useState('landscape');
 
@@ -100,7 +77,7 @@ export default function GameTableScreen({ route, navigation }) {
 
   // Locks the device to the player's preferred table orientation (landscape suits the wide seat ring by default,
   // but some people find portrait easier to hold one-handed), and releases it back to portrait on exit.
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (Platform.OS === 'web') return undefined;
     const lock = tableOrientation === 'portrait'
       ? ScreenOrientation.OrientationLock.PORTRAIT_UP
@@ -109,7 +86,7 @@ export default function GameTableScreen({ route, navigation }) {
     return () => {
       ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
     };
-  }, [tableOrientation]);
+  }, [tableOrientation]));
 
   // Flips the player's locked table orientation and remembers the choice for next time.
   const toggleTableOrientation = () => {
@@ -172,26 +149,8 @@ export default function GameTableScreen({ route, navigation }) {
     () => players.filter((p) => p.seatIndex != null).sort((a, b) => a.seatIndex - b.seatIndex),
     [players]
   );
-  // Fewer players at the table means bigger seat cards, so a short-handed game fills the view as well as a full table does.
-  // Kept modest (vs. the old horizontal-strip scale) because seats now orbit a centered pot on a short landscape
-  // viewport — a seat sitting near the top/bottom of the ellipse must stay short enough to clear the pot display.
-  const seatCountForScale = seatedPlayers.length;
-  const seatScale = seatCountForScale <= 2 ? 1.05
-    : seatCountForScale === 3 ? 1
-    : seatCountForScale <= 6 ? 0.9
-    : 0.75;
-  // Rough card footprint at the current scale — used to center each seat on its computed ellipse point. Doesn't
-  // need to be pixel-perfect (card height varies slightly with badges/tags), just close enough to look centered.
-  // Base numbers match Seat.js's horizontal name-plate layout (wide, short) rather than the old vertical stack.
-  // Capped by the actual measured container height as a defensive fallback: on a short landscape viewport, a card
-  // scaled up for a small table could in principle be taller than the ellipse's vertical radius allows, which
-  // would push its clamped position far enough toward center to visually collide with the pot display. The
-  // name-plate layout is short enough that this cap rarely engages, but it's cheap insurance to keep.
-  const uncappedSeatCardHeight = 56 * seatScale;
-  const maxSeatCardHeight = bodySize.height > 0 ? bodySize.height * 0.4 : uncappedSeatCardHeight;
-  const seatCardHeight = Math.min(uncappedSeatCardHeight, maxSeatCardHeight);
-  const effectiveSeatScale = seatCardHeight / 56;
-  const seatCardWidth = 165 * effectiveSeatScale;
+  const ringLayout = viewportWidth > viewportHeight && bodySize.width >= 600;
+  const columns = bodySize.width >= 800 ? 4 : bodySize.width >= 540 ? 3 : 2;
   const seatedIds = useMemo(() => seatedPlayers.map((p) => p.id), [seatedPlayers]);
   const occupantOf = (seatIndex) => players.find((p) => p.seatIndex === seatIndex);
 
@@ -311,7 +270,7 @@ export default function GameTableScreen({ route, navigation }) {
   // action lands), so it gets a confirm step everything else on the bar skips — the same destructive-confirm
   // pattern already used for End Session and Leave Game.
   const handleAllIn = () => {
-    alert('Go All-In?', `Push your remaining $${actingPlayer.stack} into the pot?`, [
+    alert(isGuestTurn ? `All-in for ${actingPlayer.displayName}?` : 'Go all-in?', `Add ${isGuestTurn ? actingPlayer.displayName + "'s" : 'your'} remaining $${actingPlayer.stack} to the pot?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'All-In',
@@ -342,7 +301,7 @@ export default function GameTableScreen({ route, navigation }) {
   // who has no self-service Rebuy link of their own to tap.
   const openRebuyFor = (player) => {
     setRebuyTargetId(player.id);
-    setRebuyAmount('');
+    setRebuyAmount(String(game.defaultBuyIn));
     setRebuyModalVisible(true);
   };
 
@@ -427,60 +386,15 @@ export default function GameTableScreen({ route, navigation }) {
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Text style={[styles.headerText, { color: theme.text, fontFamily: monoFont }]}>
-          #{gameCode} · Hand {game.currentHandNumber} · ${game.smallBlind}/${game.bigBlind}
-          {sessionElapsedMs > 60000 ? ` · ${formatElapsed(sessionElapsedMs)}` : ''}
-          {handsPerHour !== null ? ` · ${handsPerHour}/hr` : ''}
-        </Text>
-        {game.status === 'active' && (
-          <View style={styles.headerRight}>
-            <TouchableOpacity onPress={() => navigation.navigate('HandHistory', { gameCode })}>
-              <Text style={[styles.rebuyLink, { color: theme.textSecondary }]}>History</Text>
-            </TouchableOpacity>
-            {Platform.OS !== 'web' && (
-              <TouchableOpacity onPress={toggleTableOrientation}>
-                <Text style={[styles.rebuyLink, { color: theme.textSecondary }]}>
-                  {tableOrientation === 'landscape' ? 'Portrait' : 'Landscape'}
-                </Text>
-              </TouchableOpacity>
-            )}
-            {canUndo && (
-              <TouchableOpacity onPress={handleUndo} disabled={busy}>
-                <Text style={[styles.rebuyLink, { color: theme.red }]}>Undo</Text>
-              </TouchableOpacity>
-            )}
-            {isHost && pendingRebuyRequests.length > 0 && (
-              <TouchableOpacity onPress={() => setRebuyRequestsModalVisible(true)}>
-                <Text style={[styles.rebuyRequestsBadge, { color: theme.accentText, backgroundColor: theme.accent }]}>
-                  {pendingRebuyRequests.length} Rebuy {pendingRebuyRequests.length === 1 ? 'Request' : 'Requests'}
-                </Text>
-              </TouchableOpacity>
-            )}
-            {myPendingRebuyRequest ? (
-              <Text style={[styles.rebuyLink, { color: theme.textSecondary }]}>Rebuy pending…</Text>
-            ) : !liveInCurrentHand && me?.seatIndex != null && (
-              <TouchableOpacity onPress={() => { setRebuyTargetId(null); setRebuyAmount(''); setRebuyModalVisible(true); }}>
-                <Text style={[styles.rebuyLink, { color: theme.accent }]}>Rebuy</Text>
-              </TouchableOpacity>
-            )}
-            {isHost && betweenHands && (
-              onBreak ? (
-                <TouchableOpacity onPress={handleResumeGame} disabled={busy}>
-                  <Text style={[styles.rebuyLink, { color: theme.accent }]}>Resume Game</Text>
-                </TouchableOpacity>
-              ) : (
-                <TouchableOpacity onPress={handleTakeBreak} disabled={busy}>
-                  <Text style={[styles.rebuyLink, { color: theme.textSecondary }]}>Take a Break</Text>
-                </TouchableOpacity>
-              )
-            )}
-            {canLeave && (
-              <TouchableOpacity onPress={handleLeaveGame}>
-                <Text style={[styles.rebuyLink, { color: theme.red }]}>Leave Game</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
+        <View style={{flex:1,flexDirection:ringLayout?'row':'column',alignItems:ringLayout?'center':'flex-start',gap:ringLayout?12:0}}>
+          {ringLayout && <Text style={{color:theme.text,fontFamily:displayFont,fontSize:19}}>ChipTally</Text>}
+          <Text style={[styles.headerText, { color: theme.text, fontFamily: monoFont }]}>#{gameCode} · Hand {game.currentHandNumber}</Text>
+          <Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:11,marginTop:3}}>${game.smallBlind}/${game.bigBlind}{sessionElapsedMs>60000?` · ${formatElapsed(sessionElapsedMs)}`:''}{handsPerHour!==null?` · ${handsPerHour}/hr`:''}</Text>
+        </View>
+        <View style={styles.headerRight}>
+          {isHost && pendingRebuyRequests.length>0 && <Button variant="secondary" label={`Rebuys (${pendingRebuyRequests.length})`} onPress={() => setRebuyRequestsModalVisible(true)} />}
+          <Button variant="secondary" label="Table •••" style={{minHeight:44,paddingVertical:6}} onPress={() => setMenuVisible(true)} />
+        </View>
       </View>
 
       {!!requestError && <TouchableOpacity accessibilityRole="button" onPress={() => { setRequestError(null); setRequestAttempt((value) => value + 1); }} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: theme.red, textAlign: 'center' }}>Rebuy requests could not load. Tap to retry.</Text></TouchableOpacity>}
@@ -497,7 +411,7 @@ export default function GameTableScreen({ route, navigation }) {
           <Text style={[styles.joinBannerText, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>
             You're not seated yet
           </Text>
-          <TouchableOpacity style={[styles.joinBannerBtn, { backgroundColor: theme.accent }]} onPress={openJoinSeat} disabled={busy}>
+          <TouchableOpacity accessibilityRole="button" style={[styles.joinBannerBtn, { backgroundColor: theme.accent }]} onPress={openJoinSeat} disabled={busy}>
             <Text style={[styles.joinBannerBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>
               Join This Game
             </Text>
@@ -509,71 +423,39 @@ export default function GameTableScreen({ route, navigation }) {
         style={styles.body}
         onLayout={(e) => setBodySize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
       >
-        <View
-          pointerEvents="none"
-          style={[styles.rail, { borderColor: theme.badgeBB, shadowColor: theme.badgeBB }]}
-        />
-
-        {bodySize.width > 0 && seatedPlayers.map((p) => {
-          // Anchored by the player's actual seat number out of the table's fixed seatCount — not by their index
-          // in this filtered/sorted array — so a seat holds its physical spot on the ring when someone else joins
-          // or leaves mid-session, instead of everyone reshuffling around the table each time headcount changes.
-          const pos = seatPosition(p.seatIndex, game.seatCount, bodySize.width, bodySize.height, seatCardWidth, seatCardHeight);
-          const seatToCall = game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0;
-          return (
-            <View key={p.id} style={[styles.seatWrap, { left: pos.left, top: pos.top }]}>
-              <Seat
-                player={p}
-                isDealer={game.dealerSeatIndex === p.seatIndex}
-                isSB={game.sbSeatIndex === p.seatIndex}
-                isBB={game.bbSeatIndex === p.seatIndex}
-                isTurn={game.currentTurnSeatIndex === p.seatIndex}
-                isMe={p.id === user.uid}
-                isChipLeader={p.id === chipLeaderId}
-                isLastAggressor={game.lastAggressorSeatIndex === p.seatIndex}
-                scale={effectiveSeatScale}
-                toCall={seatToCall}
-                onLongPress={isHost && p.id.startsWith('guest_') ? () => openRebuyFor(p) : undefined}
-              />
-            </View>
-          );
-        })}
-
-        <View style={styles.potArea} pointerEvents="none">
-          {/* Bet-to-match only makes sense while someone still has a decision — once betting closes (award phase,
-              all-in runout) the number is a leftover, not an ask, so it's hidden rather than shown stale. */}
-          <PotDisplay
-            pot={game.pot}
-            street={game.currentStreet}
-            currentBetToMatch={game.currentStreet && game.currentTurnSeatIndex !== null ? game.currentBetToMatch : 0}
-          />
-          {actingPlayer && (
-            isGuestTurn ? (
-              <Text style={[styles.actingForLabel, { color: theme.textSecondary }]}>Acting for {actingPlayer.displayName}</Text>
-            ) : (
-              <Text style={[styles.yourTurnLabel, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Your Turn</Text>
-            )
-          )}
-        </View>
+        {ringLayout ? <TableBoard game={game} players={seatedPlayers} width={bodySize.width} height={bodySize.height}
+          userId={user.uid} chipLeaderId={chipLeaderId} onGuestPress={isHost?setGuestMenuId:undefined} /> : <>
+          <View style={[styles.compactPot,{borderColor:theme.border}]}>
+            <PotDisplay pot={game.pot} street={game.currentStreet} currentBetToMatch={game.currentStreet&&game.currentTurnSeatIndex!==null?game.currentBetToMatch:0} compact table />
+            <Text accessibilityLiveRegion="polite" style={{color:theme.textSecondary,marginTop:6}}>Rotate your phone for the felt table</Text>
+          </View>
+          <ScrollView style={{flex:1}} contentContainerStyle={styles.seatGrid}>
+            {seatedPlayers.map((p) => <View key={p.id} style={{width:`${100/columns}%`,padding:8}}>
+              <Seat player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex===p.seatIndex} isSB={game.sbSeatIndex===p.seatIndex} isBB={game.bbSeatIndex===p.seatIndex}
+                isTurn={game.currentTurnSeatIndex===p.seatIndex} isMe={p.id===user.uid} isChipLeader={p.id===chipLeaderId}
+                toCall={game.currentStreet?Math.max(0,game.currentBetToMatch-p.currentStreetBet):0}
+                onPress={isHost&&p.id.startsWith('guest_')?() => setGuestMenuId(p.id):undefined} />
+              {!!p.currentStreetBet && <Text style={{color:theme.textSecondary,fontFamily:monoFont,textAlign:'center',fontSize:12}}>Bet {p.currentStreetBet}</Text>}
+            </View>)}
+          </ScrollView>
+        </>}
       </View>
 
       {isHost && betweenHands && (
         <View style={styles.hostRow}>
           {!onBreak && (
-            <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleDealNextHand} disabled={busy}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleDealNextHand} disabled={busy}>
               <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Deal Next Hand</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={[styles.hostBtn, styles.hostBtnOutline, { borderColor: theme.border }]} onPress={handleEndSession} disabled={busy}>
-            <Text style={[styles.hostBtnText, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>End Session</Text>
-          </TouchableOpacity>
+
         </View>
       )}
 
       {isHost && canAdvanceStreet && (
         <View style={styles.hostCol}>
           <View style={styles.hostRow}>
-            <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleNextStreet} disabled={busy}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={handleNextStreet} disabled={busy}>
               <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>
                 {noMoreBettingPossible ? 'Run It Out' : 'Next Street'}
               </Text>
@@ -589,7 +471,7 @@ export default function GameTableScreen({ route, navigation }) {
 
       {isHost && canAwardPot && (
         <View style={styles.hostRow}>
-          <TouchableOpacity style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={() => { awardStateRef.current = captureGameState(game); setAwardModalVisible(true); }} disabled={busy}>
+          <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, { backgroundColor: theme.accent }]} onPress={() => { awardStateRef.current = captureGameState(game); setAwardModalVisible(true); }} disabled={busy}>
             <Text style={[styles.hostBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Award Pot</Text>
           </TouchableOpacity>
         </View>
@@ -606,6 +488,7 @@ export default function GameTableScreen({ route, navigation }) {
       {actingPlayer && (
         <View>
           <ActionBar key={`${game.currentHandNumber}:${game.currentStreet}:${actingId}:${game.stateVersion || 0}`}
+            actorName={isGuestTurn ? actingPlayer.displayName : null}
             toCall={toCall}
             canCheck={canCheck}
             myStack={actingPlayer.stack}
@@ -628,6 +511,34 @@ export default function GameTableScreen({ route, navigation }) {
         </View>
       )}
 
+      <Sheet visible={menuVisible} title="Table menu" onClose={() => setMenuVisible(false)}>
+        <Text style={{color:theme.textSecondary}}>Game {gameCode} · {isHost?'You are the host':'Player controls'}</Text>
+        <Button variant="secondary" label="Hand history" onPress={() => {setMenuVisible(false);navigation.navigate('HandHistory',{gameCode});}} />
+        <Button variant="secondary" label="Back to Home" hint="Keeps your seat and chips; return with Resume game" onPress={() => {setMenuVisible(false);navigation.popTo('Home');}} />
+        {Platform.OS!=='web' && <Button variant="secondary" label={`Use ${tableOrientation==='landscape'?'portrait':'landscape'}`} onPress={toggleTableOrientation} />}
+        <View style={{minHeight:48,justifyContent:'center'}}><ThemeToggle /></View>
+        {me?.seatIndex!=null && <Button variant="secondary" label={myPendingRebuyRequest?'Rebuy pending':'Add chips / rebuy'} disabled={busy||liveInCurrentHand||!!myPendingRebuyRequest} onPress={() => {setMenuVisible(false);setRebuyTargetId(null);setRebuyAmount(String(game.defaultBuyIn));setRebuyModalVisible(true);}} />}
+        {liveInCurrentHand && <Text style={{color:theme.textSecondary}}>You can add chips after folding or between hands.</Text>}
+        {isHost && <>
+          <Button variant="secondary" label={`Rebuy requests (${pendingRebuyRequests.length})`} onPress={() => {setMenuVisible(false);setRebuyRequestsModalVisible(true);}} />
+          <Button variant="secondary" label={onBreak?'Resume play':'Take a break'} disabled={busy||!betweenHands} onPress={() => {setMenuVisible(false);onBreak?handleResumeGame():handleTakeBreak();}} />
+          <Button variant="secondary" label="Undo last action" disabled={busy||!canUndo} onPress={() => {setMenuVisible(false);handleUndo();}} />
+          <Button variant="danger" label="End session" disabled={busy||!betweenHands} onPress={() => {setMenuVisible(false);handleEndSession();}} />
+          {!betweenHands && <Text style={{color:theme.textSecondary}}>Finish this hand before taking a break or ending the session.</Text>}
+        </>}
+        {!isHost && me?.seatIndex!=null && <Button variant="danger" label="Leave your seat" disabled={busy||!canLeave} onPress={() => {setMenuVisible(false);handleLeaveGame();}} />}
+      </Sheet>
+      <Sheet visible={!!guestMenuId} title={players.find((p) => p.id===guestMenuId)?.displayName || 'Guest controls'} onClose={() => setGuestMenuId(null)}>
+        {(() => {
+          const guest=players.find((p) => p.id===guestMenuId);
+          const guestLive=!!game.currentStreet&&guest?.isActive&&!guest?.isFolded;
+          return <><Text style={{color:theme.textSecondary}}>You manage this guest's actions when their turn arrives.</Text>
+            <Button label="Add chips / rebuy" disabled={busy||!guest||guestLive} onPress={() => {setGuestMenuId(null);openRebuyFor(guest);}} />
+            {guestLive&&<Text style={{color:theme.textSecondary}}>Finish the hand or fold before adding chips.</Text>}
+          </>;
+        })()}
+      </Sheet>
+
       <AwardPotModal
         visible={awardModalVisible}
         pot={game.pot}
@@ -646,7 +557,7 @@ export default function GameTableScreen({ route, navigation }) {
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       >
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay,{backgroundColor:theme.dialogOverlay}]}>
           <View style={[styles.modal, { backgroundColor: theme.surface }]}>
             <Text style={[styles.modalTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>
               {rebuyTargetId ? `Rebuy — ${rebuyTarget?.displayName || 'Player'}` : 'Rebuy'}
@@ -660,10 +571,10 @@ export default function GameTableScreen({ route, navigation }) {
               placeholderTextColor={theme.textSecondary}
             />
             <View style={styles.modalBtns}>
-              <TouchableOpacity onPress={() => { setRebuyModalVisible(false); setRebuyTargetId(null); }}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => { setRebuyModalVisible(false); setRebuyTargetId(null); }}>
                 <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmRebuy} disabled={busy}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmRebuy} disabled={busy}>
                 <Text style={[styles.confirmText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Add Chips</Text>
               </TouchableOpacity>
             </View>
@@ -678,7 +589,7 @@ export default function GameTableScreen({ route, navigation }) {
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       >
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay,{backgroundColor:theme.dialogOverlay}]}>
           <View style={[styles.modal, { backgroundColor: theme.surface }]}>
             <Text style={[styles.modalTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Rebuy Requests</Text>
             {pendingRebuyRequests.length === 0 ? (
@@ -690,17 +601,17 @@ export default function GameTableScreen({ route, navigation }) {
                     {r.displayName} wants <Text style={{ fontFamily: monoFont, fontWeight: '700' }}>+${r.amount}</Text>
                   </Text>
                   <View style={styles.requestActions}>
-                    <TouchableOpacity onPress={() => handleDenyRebuy(r.id)} disabled={busy}>
+                    <TouchableOpacity accessibilityRole="button" onPress={() => handleDenyRebuy(r.id)} disabled={busy}>
                       <Text style={[styles.denyText, { color: theme.red }]}>Deny</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.approveBtn, { backgroundColor: theme.accent }]} onPress={() => handleApproveRebuy(r.id)} disabled={busy}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.approveBtn, { backgroundColor: theme.accent }]} onPress={() => handleApproveRebuy(r.id)} disabled={busy}>
                       <Text style={[styles.approveText, { color: theme.accentText }]}>Approve</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               ))
             )}
-            <TouchableOpacity onPress={() => setRebuyRequestsModalVisible(false)} style={styles.doneRow}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setRebuyRequestsModalVisible(false)} style={styles.doneRow}>
               <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Done</Text>
             </TouchableOpacity>
           </View>
@@ -714,7 +625,7 @@ export default function GameTableScreen({ route, navigation }) {
         animationType="slide"
         supportedOrientations={['portrait', 'portrait-upside-down', 'landscape', 'landscape-left', 'landscape-right']}
       >
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay,{backgroundColor:theme.dialogOverlay}]}>
           <View style={[styles.modal, { backgroundColor: theme.surface }]}>
             <Text style={[styles.modalTitle, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Join This Game</Text>
             <Text style={[styles.label, { color: theme.textSecondary }]}>Seat</Text>
@@ -748,10 +659,10 @@ export default function GameTableScreen({ route, navigation }) {
               </Text>
             )}
             <View style={styles.modalBtns}>
-              <TouchableOpacity onPress={() => setJoinSeatModalVisible(false)}>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setJoinSeatModalVisible(false)}>
                 <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmJoinSeat} disabled={busy}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.confirmBtn, { backgroundColor: theme.accent }]} onPress={confirmJoinSeat} disabled={busy}>
                 <Text style={[styles.confirmText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Confirm</Text>
               </TouchableOpacity>
             </View>
@@ -776,7 +687,7 @@ const styles = StyleSheet.create({
   hostHint: { fontSize: 11, textAlign: 'center', marginBottom: 8, paddingHorizontal: 20 },
   waitingBar: { borderTopWidth: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 12 },
   waitingText: { fontSize: 14, textAlign: 'center' },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rebuyLink: { fontSize: 13, fontWeight: '600' },
   rebuyRequestsBadge: {
     fontSize: 11, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, overflow: 'hidden',
@@ -793,18 +704,9 @@ const styles = StyleSheet.create({
   seatChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   seatChip: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1 },
   seatChipText: { fontSize: 13, fontWeight: '600' },
-  body: { flex: 1 },
-  // Purely decorative table outline behind the seats/pot — an oval rail rather than a filled felt shape, so it
-  // reads as "a table" without needing a gradient fill (cheap to render, and looks right in both themes).
-  rail: {
-    position: 'absolute', top: 0, left: '6%', right: '6%', bottom: 0,
-    borderRadius: 999, borderWidth: 1.5, opacity: 0.35,
-    shadowOffset: { width: 0, height: 0 }, shadowOpacity: 0.5, shadowRadius: 14,
-  },
-  seatWrap: { position: 'absolute' },
-  potArea: {
-    ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center',
-  },
+  body: { flex: 1, minHeight: 140 },
+  compactPot: { margin: 12, padding: 12, alignItems: 'center', borderBottomWidth: 1 },
+  seatGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 7, paddingBottom: 16 },
   hostRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, marginBottom: 8, justifyContent: 'center' },
   // Host controls (Deal Next Hand / Next Street / Award Pot) sized to the same 44pt+ touch-target standard as the
   // action bar — the host taps these once per street all night, usually with the phone flat on the table.
@@ -813,7 +715,7 @@ const styles = StyleSheet.create({
   hostBtnText: { fontWeight: '700', fontSize: 15 },
   actingForLabel: { fontSize: 12, lineHeight: 16, textAlign: 'center', marginTop: 10 },
   yourTurnLabel: { fontSize: 17, lineHeight: 26, fontWeight: '700', textAlign: 'center', marginTop: 10, letterSpacing: 0.5 },
-  modalOverlay: { flex: 1, justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)', padding: 24 },
+  modalOverlay: { flex: 1, justifyContent: 'center', padding: 24 },
   modal: { borderRadius: 10, padding: 22, maxWidth: 340, alignSelf: 'center', width: '100%' },
   modalTitle: { fontSize: 17, fontWeight: '700', marginBottom: 14 },
   input: {
@@ -821,8 +723,8 @@ const styles = StyleSheet.create({
   },
   hint: { fontSize: 11, marginTop: -8, marginBottom: 14 },
   modalBtns: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cancelText: { fontSize: 15 },
-  confirmBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 6 },
+  cancelText: { fontSize: 15, minHeight: 48, paddingVertical: 12 },
+  confirmBtn: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 6 },
   confirmText: { fontWeight: '600' },
   requestRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',

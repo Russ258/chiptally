@@ -17,6 +17,9 @@ import {
   DEFAULT_CHIP_DENOM_MULTIPLIERS,
 } from '../lib/constants';
 import { monoFont, displayFont } from '../theme/fonts';
+import Button from '../components/Button';
+import { useMySessions } from '../hooks/useMySessions';
+import { rememberSession, sessionRoute } from '../lib/sessions';
 import SuitsLogo from '../components/SuitsLogo';
 
 const INTRO_DISMISSED_KEY = 'chiptally:introDismissed';
@@ -25,6 +28,8 @@ export default function HomeScreen({ navigation }) {
   const { user, refreshUser } = useAuth();
   const { theme } = useTheme();
   const { alert } = useDialog();
+  const { sessions, loading: sessionsLoading, error: sessionsError, retry: retrySessions } = useMySessions(user.uid);
+  const openSessions = sessions.filter((session) => session.status !== 'complete');
   const [mode, setMode] = useState('idle'); // 'idle' | 'create' | 'join'
   const [showIntro, setShowIntro] = useState(false);
 
@@ -120,6 +125,7 @@ export default function HomeScreen({ navigation }) {
         updatedAt: serverTimestamp(),
       }, buildPlayerDoc(hostName.trim(), { photoURL: user.photoURL || null }));
       await adoptNameIfUnset(hostName.trim());
+      rememberSession(user.uid, code);
       navigation.navigate('Lobby', { gameCode: code });
     } catch (e) {
       alert('Error', e.message);
@@ -142,7 +148,8 @@ export default function HomeScreen({ navigation }) {
     setJoining(true);
     try {
       const status = await joinGameByCode(code, user.uid, joinName.trim(), user.photoURL);
-      await adoptNameIfUnset(trimmedName);
+      await adoptNameIfUnset(joinName.trim());
+      rememberSession(user.uid, code);
       navigation.navigate(status === 'complete' ? 'Settlement' : 'Lobby', { gameCode: code });
     } catch (e) {
       alert('Error', e.message);
@@ -168,7 +175,7 @@ export default function HomeScreen({ navigation }) {
             <Text style={[styles.introLine, { color: theme.textSecondary }]}>• Friends without the app can be added by the host as guests</Text>
             <Text style={[styles.introLine, { color: theme.textSecondary }]}>• Accounts are optional — play as a guest, or create one anytime to save your stats</Text>
             <Text style={[styles.introLine, { color: theme.textSecondary }]}>• ChipTally only keeps score — real-money settlement happens off-app</Text>
-            <TouchableOpacity onPress={dismissIntro}>
+            <TouchableOpacity accessibilityRole="button" onPress={dismissIntro}>
               <Text style={[styles.introDismiss, { color: theme.accent }]}>Got it</Text>
             </TouchableOpacity>
           </View>
@@ -176,7 +183,15 @@ export default function HomeScreen({ navigation }) {
 
         {mode === 'idle' && (
           <View>
-            <TouchableOpacity style={[styles.bigButton, { backgroundColor: theme.accent }]} onPress={() => setMode('create')}>
+            <Text style={{ color: theme.textSecondary, textAlign: 'center', marginBottom: 24, lineHeight: 22 }}>A place for every chip. A clear finish to every night.</Text>
+            {openSessions.slice(0, 3).map((session) => <View key={session.gameCode} style={[styles.resumeCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              <Text style={{ color: theme.textSecondary }}>Your open table · {session.onBreak ? 'On break' : session.status === 'lobby' ? 'Waiting to start' : `Hand ${session.hands}`}</Text>
+              <Text style={{ color: theme.text, fontFamily: monoFont, fontSize: 24, marginVertical: 10 }}>{session.gameCode} <Text style={{ fontSize: 14, color: theme.textSecondary }}>· ${session.smallBlind}/${session.bigBlind}</Text></Text>
+              <Button label="Resume game" onPress={() => navigation.navigate(sessionRoute(session), { gameCode: session.gameCode })} />
+            </View>)}
+            {!!sessionsError && <Button variant="secondary" label="Retry loading your tables" onPress={retrySessions} style={{ marginBottom: 12 }} />}
+            {sessionsLoading && <Text style={{color:theme.textSecondary,textAlign:'center',marginBottom:12}}>Finding your tables…</Text>}
+            <TouchableOpacity accessibilityRole="button" style={[styles.bigButton, { backgroundColor: theme.accent }]} onPress={() => setMode('create')}>
               <Text style={[styles.bigButtonText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Create Game</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -185,6 +200,10 @@ export default function HomeScreen({ navigation }) {
             >
               <Text style={[styles.bigButtonText, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Join Game</Text>
             </TouchableOpacity>
+            <View style={styles.homeLinks}>
+              <Button style={{ flex: 1 }} variant="secondary" label="Past sessions" onPress={() => navigation.navigate('Sessions')} />
+              <Button style={{ flex: 1 }} variant="secondary" label="Friends" onPress={() => navigation.navigate('Friends')} />
+            </View>
           </View>
         )}
 
@@ -194,7 +213,7 @@ export default function HomeScreen({ navigation }) {
             <Text style={[styles.label, { color: theme.textSecondary }]}>Your name</Text>
             <TextInput
               style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text }]}
-              value={hostName} onChangeText={setHostName} placeholder="e.g. Russ" placeholderTextColor={theme.textSecondary}
+              accessibilityLabel="Your name" value={hostName} onChangeText={setHostName} placeholder="e.g. Russ" placeholderTextColor={theme.textSecondary}
             />
 
             <View style={styles.row}>
@@ -202,14 +221,14 @@ export default function HomeScreen({ navigation }) {
                 <Text style={[styles.label, { color: theme.textSecondary }]}>Small blind</Text>
                 <TextInput
                   style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
-                  value={smallBlind} onChangeText={setSmallBlind} keyboardType="number-pad"
+                  accessibilityLabel="Small blind" value={smallBlind} onChangeText={setSmallBlind} keyboardType="number-pad"
                 />
               </View>
               <View style={styles.rowItem}>
                 <Text style={[styles.label, { color: theme.textSecondary }]}>Big blind</Text>
                 <TextInput
                   style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
-                  value={bigBlind} onChangeText={setBigBlind} keyboardType="number-pad"
+                  accessibilityLabel="Big blind" value={bigBlind} onChangeText={setBigBlind} keyboardType="number-pad"
                 />
               </View>
             </View>
@@ -221,6 +240,7 @@ export default function HomeScreen({ navigation }) {
                 return (
                   <TouchableOpacity
                     key={n}
+                    accessibilityRole="button" accessibilityLabel={`${n} seats`} accessibilityState={{selected:active}}
                     onPress={() => setSeatCount(n)}
                     style={[
                       styles.seatCountChip,
@@ -246,13 +266,13 @@ export default function HomeScreen({ navigation }) {
             <Text style={[styles.label, { color: theme.textSecondary }]}>Default buy-in ($)</Text>
             <TextInput
               style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
-              value={buyIn} onChangeText={setBuyIn} keyboardType="number-pad"
+              accessibilityLabel="Default buy-in" value={buyIn} onChangeText={setBuyIn} keyboardType="number-pad"
             />
 
             <Text style={[styles.label, { color: theme.textSecondary }]}>Chip denominations (quick-raise buttons)</Text>
             <TextInput
               style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
-              value={chipDenoms} onChangeText={setChipDenoms} placeholder="e.g. 2, 4, 10, 20" placeholderTextColor={theme.textSecondary}
+              accessibilityLabel="Chip denominations" value={chipDenoms} onChangeText={setChipDenoms} placeholder="e.g. 2, 4, 10, 20" placeholderTextColor={theme.textSecondary}
             />
             <Text style={[styles.hint, { color: theme.textSecondary }]}>
               Whole chip units, comma-separated. Whatever currency you're playing in — set these to match.
@@ -267,15 +287,15 @@ export default function HomeScreen({ navigation }) {
                 <Text style={[styles.label, { color: theme.textSecondary }]}>Straddle amount</Text>
                 <TextInput
                   style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text, fontFamily: monoFont }]}
-                  value={straddleAmount} onChangeText={setStraddleAmount} keyboardType="number-pad"
+                  accessibilityLabel="Straddle amount" value={straddleAmount} onChangeText={setStraddleAmount} keyboardType="number-pad"
                 />
               </View>
             )}
 
-            <TouchableOpacity style={[styles.submitBtn, { backgroundColor: theme.accent }]} onPress={createGame} disabled={creating}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.submitBtn, { backgroundColor: theme.accent }]} onPress={createGame} disabled={creating}>
               <Text style={[styles.submitBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>{creating ? 'Creating…' : 'Create'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setMode('idle')}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setMode('idle')}>
               <Text style={[styles.cancelLink, { color: theme.textSecondary }]}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -287,7 +307,7 @@ export default function HomeScreen({ navigation }) {
             <Text style={[styles.label, { color: theme.textSecondary }]}>Game code</Text>
             <TextInput
               style={[styles.input, styles.codeInput, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text }]}
-              value={joinCode}
+              accessibilityLabel="Game code" value={joinCode}
               onChangeText={setJoinCode}
               autoCapitalize="characters"
               placeholder="ABCD"
@@ -296,13 +316,13 @@ export default function HomeScreen({ navigation }) {
             <Text style={[styles.label, { color: theme.textSecondary }]}>Your name</Text>
             <TextInput
               style={[styles.input, { borderColor: theme.border, backgroundColor: theme.inputBg, color: theme.text }]}
-              value={joinName} onChangeText={setJoinName} placeholder="e.g. Sam" placeholderTextColor={theme.textSecondary}
+              accessibilityLabel="Your name" value={joinName} onChangeText={setJoinName} placeholder="e.g. Sam" placeholderTextColor={theme.textSecondary}
             />
 
-            <TouchableOpacity style={[styles.submitBtn, { backgroundColor: theme.accent }]} onPress={joinGame} disabled={joining}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.submitBtn, { backgroundColor: theme.accent }]} onPress={joinGame} disabled={joining}>
               <Text style={[styles.submitBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>{joining ? 'Joining…' : 'Join'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => setMode('idle')}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setMode('idle')}>
               <Text style={[styles.cancelLink, { color: theme.textSecondary }]}>Cancel</Text>
             </TouchableOpacity>
           </View>
@@ -314,9 +334,11 @@ export default function HomeScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { flexGrow: 1, padding: 24, justifyContent: 'center' },
+  scroll: { flexGrow: 1, padding: 24, paddingTop: 32, width: '100%', maxWidth: 620, alignSelf: 'center' },
+  resumeCard: { padding: 20, borderWidth: 1, borderRadius: 16, marginBottom: 16 },
+  homeLinks: { flexDirection: 'row', gap: 12, marginTop: 8 },
   logoWrap: { alignItems: 'center', marginBottom: 16 },
-  title: { fontSize: 30, fontWeight: '700', textAlign: 'center', marginBottom: 40, letterSpacing: -0.5 },
+  title: { fontSize: 30, fontWeight: '700', textAlign: 'center', marginBottom: 12, letterSpacing: -0.5 },
   introCard: { borderRadius: 10, borderWidth: 1, padding: 16, marginBottom: 20 },
   introTitle: { fontSize: 16, fontWeight: '700', marginBottom: 8 },
   introLine: { fontSize: 13, lineHeight: 19, marginBottom: 4 },
@@ -345,5 +367,5 @@ const styles = StyleSheet.create({
   switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 },
   submitBtn: { marginTop: 24, paddingVertical: 13, borderRadius: 8, alignItems: 'center' },
   submitBtnText: { fontSize: 15, fontWeight: '600' },
-  cancelLink: { textAlign: 'center', marginTop: 14, fontSize: 14 },
+  cancelLink: { minHeight: 48, paddingVertical: 12, textAlign: 'center', marginTop: 14, fontSize: 14 },
 });

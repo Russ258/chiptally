@@ -7,6 +7,7 @@ import { useAuth } from '../contexts/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
 import { displayFont } from '../theme/fonts';
 
+import SessionsScreen from '../screens/SessionsScreen';
 import JoinScreen from '../screens/JoinScreen';
 import HomeScreen from '../screens/HomeScreen';
 import LobbyScreen from '../screens/LobbyScreen';
@@ -26,7 +27,7 @@ function ProfileButton({ navigation }) {
   const initial = (user?.displayName || '?').trim().charAt(0).toUpperCase();
 
   return (
-    <TouchableOpacity style={styles.profileBtn} onPress={() => navigation.navigate('Profile')}>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Your profile" style={styles.profileBtn} onPress={() => navigation.navigate('Profile')}>
       {user?.photoURL ? (
         <Image source={{ uri: user.photoURL }} style={[styles.profileAvatar, { borderColor: theme.border }]} />
       ) : (
@@ -42,7 +43,7 @@ function ProfileButton({ navigation }) {
 function LeaderboardButton({ navigation }) {
   const { theme } = useTheme();
   return (
-    <TouchableOpacity style={styles.leaderboardBtn} onPress={() => navigation.navigate('Leaderboard')}>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Leaderboard" style={styles.leaderboardBtn} onPress={() => navigation.navigate('Leaderboard')}>
       <Text style={[styles.leaderboardText, { fontFamily: monoFont, color: theme.badgeBB, borderColor: theme.badgeBB }]}>RANK</Text>
     </TouchableOpacity>
   );
@@ -78,6 +79,7 @@ export default function AppNavigator() {
         component={HomeScreen}
         options={({ navigation }) => ({ title: 'ChipTally', headerRight: () => <HomeHeaderRight navigation={navigation} /> })}
       />
+      <Stack.Screen name="Sessions" component={SessionsScreen} options={{ title: 'Sessions' }} />
       <Stack.Screen name="Join" component={JoinScreen} options={{ title: 'Join Game' }} />
       <Stack.Screen name="Lobby" component={LobbyScreen} options={{ title: 'Lobby' }} />
       <Stack.Screen name="GameTable" component={GameTableScreen} options={{ title: 'Table', headerShown: false }} />
@@ -92,9 +94,9 @@ export default function AppNavigator() {
 
 const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center' },
-  leaderboardBtn: { marginRight: 12 },
+  leaderboardBtn: { marginRight: 8, minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   leaderboardText: { fontSize: 10, fontWeight: '700', borderWidth: 1, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 4 },
-  profileBtn: { marginRight: 8 },
+  profileBtn: { marginRight: 8, minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   profileAvatar: { width: 30, height: 30, borderRadius: 15, borderWidth: 1 },
   profilePlaceholder: { alignItems: 'center', justifyContent: 'center' },
   profileInitial: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },

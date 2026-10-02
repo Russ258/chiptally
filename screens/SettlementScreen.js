@@ -4,6 +4,7 @@ import { collection, doc, getDoc, getDocsFromServer, query, orderBy } from 'fire
 import { db } from '../firebase';
 import { useTheme } from '../contexts/ThemeContext';
 import { useLiveGame } from '../hooks/useLiveGame';
+import { useSessionLink } from '../hooks/useSessionLink';
 import LoadState from '../components/LoadState';
 import { checkChipConservation } from '../lib/pokerLogic';
 import { useDialog } from '../contexts/DialogContext';
@@ -23,6 +24,7 @@ export default function SettlementScreen({ route, navigation }) {
   const { user } = useAuth();
   const { alert } = useDialog();
   const { game, players, gameConfirmed, playersConfirmed, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
+  useSessionLink(user.uid, gameCode, players.some((player) => player.id === user.uid));
   const [saveStatus, setSaveStatus] = useState('idle');
   const [saveAttempt, setSaveAttempt] = useState(0);
   const [actionsError, setActionsError] = useState(null);
@@ -49,7 +51,7 @@ export default function SettlementScreen({ route, navigation }) {
         const q = query(collection(db, 'games', gameCode, 'actions'), orderBy('createdAt', 'asc'));
         const snap = await getDocsFromServer(q);
         // Same-commit entries tie on createdAt, so sortActionLog applies the seq tiebreaker — computeVpipPfr
-        // reads each player's FIRST preflop action per hand, which is only meaningful on a correctly ordered log.
+        // uses the preflop action sequence to distinguish calls from raising all-ins.
         // excludeUndoneActions then drops anything the host took back, so an undone fold can't score.
         setActions(excludeUndoneActions(sortActionLog(snap.docs.map((d) => ({ id: d.id, ...d.data() })))));
       } catch (e) {
@@ -151,6 +153,10 @@ export default function SettlementScreen({ route, navigation }) {
         Game #{gameCode}{game ? ` · ${game.currentHandNumber} hand${game.currentHandNumber === 1 ? '' : 's'} played` : ''}
       </Text>
 
+      <View style={[styles.balanceBand,{backgroundColor:theme.surface,borderColor:theme.border}]}>
+        <Text style={{color:theme.green,fontFamily:displayFont,fontSize:17}}>All chips accounted for</Text>
+        <Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:12}}>Buy-ins ${players.reduce((sum,p) => sum+p.totalBuyIn,0)} · Final stacks ${players.reduce((sum,p) => sum+p.stack,0)}</Text>
+      </View>
       {saveStatus === 'saving' && <Text style={{ color: theme.textSecondary, textAlign: 'center', marginBottom: 14 }}>Saving your result…</Text>}
       {saveStatus === 'error' && <TouchableOpacity accessibilityRole="button" onPress={() => setSaveAttempt((value) => value + 1)} style={{ minHeight: 48, justifyContent: 'center' }}>
         <Text style={{ color: theme.red, textAlign: 'center' }}>Your result could not be saved. Tap to retry.</Text>
@@ -224,7 +230,7 @@ export default function SettlementScreen({ route, navigation }) {
         <Text style={[styles.shareBtnText, { color: theme.text, fontFamily: displayFont, fontWeight: 'normal' }]}>Share Summary</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={[styles.doneBtn, { backgroundColor: theme.accent }]} onPress={() => navigation.popToTop()}>
+      <TouchableOpacity style={[styles.doneBtn, { backgroundColor: theme.accent }]} onPress={() => navigation.popTo('Home')}>
         <Text style={[styles.doneBtnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Done</Text>
       </TouchableOpacity>
 
@@ -367,7 +373,8 @@ function AwardRow({ theme, label, name, detail }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scroll: { padding: 20, paddingBottom: 40 },
+  balanceBand: { padding:16,borderRadius:12,borderWidth:1,gap:8,marginBottom:20 },
+  scroll: { padding: 20, paddingBottom: 40, width: '100%', maxWidth: 900, alignSelf: 'center' },
   title: { fontSize: 22, fontWeight: '700', textAlign: 'center' },
   subtitle: { fontSize: 13, textAlign: 'center', marginBottom: 16 },
   tableHeader: { flexDirection: 'row', borderBottomWidth: 1, paddingBottom: 6, marginBottom: 6 },

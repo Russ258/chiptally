@@ -6,6 +6,7 @@ import { collection, doc, onSnapshot } from 'firebase/firestore';
 import QRCode from 'react-native-qrcode-svg';
 import { db } from '../firebase';
 import { useLiveGame } from '../hooks/useLiveGame';
+import { useSessionLink } from '../hooks/useSessionLink';
 import LoadState from '../components/LoadState';
 import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
@@ -22,6 +23,7 @@ export default function LobbyScreen({ route, navigation }) {
   const { theme } = useTheme();
   const { alert } = useDialog();
   const { game, players, error: loadError, retry: retryLoad } = useLiveGame(gameCode);
+  useSessionLink(user.uid, gameCode, players.some((player) => player.id === user.uid));
   const [claimSeatIndex, setClaimSeatIndex] = useState(null);
   const [claimBuyIn, setClaimBuyIn] = useState('');
   const [addModal, setAddModal] = useState(null); // { seatIndex }

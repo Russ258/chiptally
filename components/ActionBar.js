@@ -1,194 +1,78 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, Pressable, TextInput, StyleSheet, useWindowDimensions } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { useTheme } from '../contexts/ThemeContext';
 import { monoFont, displayFont } from '../theme/fonts';
+import { parseChipAmount } from '../lib/amounts';
+import Sheet from './Sheet';
+import Button from './Button';
 
-// Clamps a raise target between the legal min and max raise-to amounts.
-function clampRaise(amount, minRaiseTotal, maxRaiseTotal) {
-  return Math.max(minRaiseTotal, Math.min(maxRaiseTotal, amount));
-}
-
-// Bottom action bar for the local player's turn: fold/check/call/raise/all-in, plus a conditional straddle button for UTG.
-// The raise panel offers a slider plus host-configured chip-denomination buttons (each press adds that chip's
-// value on top of whatever's already dialed in, like physically dropping chips into the raise, rather than
-// jumping straight to a fixed target) and small step arrows for nudging the total by the smallest denomination.
-export default function ActionBar({
-  toCall, canCheck, myStack, myStreetBet, minRaiseTotal, maxRaiseTotal, chipDenominations,
-  canStraddle, straddleAmount, busy, raiseAllowed = true, allInAllowed = true,
-  onFold, onCheck, onCall, onRaise, onAllIn, onStraddle,
-}) {
+// Renders a betting action with a separate numeric line and accessible pressed and disabled feedback.
+function ActionButton({ title, detail, onPress, disabled, primary, danger, compact }) {
   const { theme } = useTheme();
-  const [raiseOpen, setRaiseOpen] = useState(false);
-  const [raiseValue, setRaiseValue] = useState(minRaiseTotal);
-
-  const currentBetToMatch = myStreetBet + toCall;
-  const step = chipDenominations && chipDenominations.length > 0 ? chipDenominations[0] : 1;
-  // computeMinRaiseTotal caps the minimum at the player's own all-in total, so these being equal means the
-  // smallest legal raise IS their entire stack — there's no raise to dial in, only All-In.
-  const canRaise = raiseAllowed && maxRaiseTotal > minRaiseTotal;
-
-  const openRaisePanel = () => {
-    setRaiseValue(minRaiseTotal);
-    setRaiseOpen(true);
-  };
-
-  const confirmRaise = () => {
-    setRaiseOpen(false);
-    onRaise(Math.round(raiseValue));
-  };
-
-  const addChip = (amount) => {
-    setRaiseValue((v) => clampRaise(Math.round(v) + amount, minRaiseTotal, maxRaiseTotal));
-  };
-
-  const nudge = (delta) => {
-    setRaiseValue((v) => clampRaise(Math.round(v) + delta, minRaiseTotal, maxRaiseTotal));
-  };
-
-  if (raiseOpen) {
-    return (
-      <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-        <Text style={[styles.raiseAmount, { color: theme.accent, fontFamily: monoFont }]}>
-          Raise by ${Math.round(raiseValue) - currentBetToMatch}
-        </Text>
-        <Text style={[styles.raiseRange, { color: theme.textSecondary, fontFamily: monoFont }]}>
-          to ${Math.round(raiseValue)} total · min by ${minRaiseTotal - currentBetToMatch} · max by ${maxRaiseTotal - currentBetToMatch}
-        </Text>
-
-        <View style={styles.sliderRow}>
-          <TouchableOpacity
-            style={[styles.stepBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-            onPress={() => nudge(-step)}
-          >
-            <Text style={[styles.stepBtnText, { color: theme.text }]}>−</Text>
-          </TouchableOpacity>
-          <Slider
-            style={styles.slider}
-            minimumValue={minRaiseTotal}
-            maximumValue={maxRaiseTotal}
-            step={1}
-            value={raiseValue}
-            onValueChange={setRaiseValue}
-            minimumTrackTintColor={theme.accent}
-            maximumTrackTintColor={theme.border}
-            thumbTintColor={theme.accent}
-          />
-          <TouchableOpacity
-            style={[styles.stepBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-            onPress={() => nudge(step)}
-          >
-            <Text style={[styles.stepBtnText, { color: theme.text }]}>+</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.quickRow}>
-          {(chipDenominations || []).map((amount) => (
-            <TouchableOpacity
-              key={amount}
-              style={[styles.quickBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
-              onPress={() => addChip(amount)}
-            >
-              <Text style={[styles.quickBtnText, { color: theme.text, fontFamily: monoFont }]}>+${amount}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.raiseBtnRow}>
-          <TouchableOpacity onPress={() => setRaiseOpen(false)} style={styles.cancelBtn}>
-            <Text style={[styles.cancelText, { color: theme.textSecondary }]}>Cancel</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.confirmRaiseBtn, { backgroundColor: theme.accent }]} onPress={confirmRaise} disabled={busy}>
-            <Text style={[styles.confirmRaiseText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Confirm Raise</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
-  return (
-    <View style={[styles.bar, { backgroundColor: theme.surface, borderTopColor: theme.border }]}>
-      <View style={styles.row}>
-        <TouchableOpacity
-          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, busy && styles.btnDisabled]}
-          onPress={onFold}
-          disabled={busy}
-        >
-          <Text style={[styles.btnText, { color: theme.red, fontFamily: displayFont, fontWeight: 'normal' }]}>Fold</Text>
-        </TouchableOpacity>
-        {canCheck ? (
-          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }, busy && styles.btnDisabled]} onPress={onCheck} disabled={busy}>
-            <Text style={[styles.btnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>Check</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity style={[styles.btn, { backgroundColor: theme.accent }, busy && styles.btnDisabled]} onPress={onCall} disabled={busy}>
-            <Text style={[styles.btnText, { color: theme.accentText, fontFamily: displayFont, fontWeight: 'normal' }]}>
-              Call <Text style={{ fontFamily: monoFont }}>${Math.min(toCall, myStack)}</Text>
-            </Text>
-          </TouchableOpacity>
-        )}
-        {/* A player whose whole stack is less than one legal min-raise can't raise — their only aggressive move
-            is All-In. The button used to disappear entirely at that moment, which looks like the app dropping a
-            control mid-hand; it stays put, greyed, and says why. */}
-        <TouchableOpacity
-          style={[
-            styles.btn, styles.btnOutline, { borderColor: theme.accent },
-            (busy || !canRaise) && styles.btnDisabled,
-          ]}
-          onPress={openRaisePanel}
-          disabled={busy || !canRaise}
-        >
-          <Text style={[styles.btnText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>Raise</Text>
-          {!canRaise && (
-            <Text style={[styles.btnSubText, { color: theme.textSecondary }]}>{raiseAllowed ? 'all-in only' : 'call or fold'}</Text>
-          )}
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.btn, styles.btnOutline, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }, (busy || !allInAllowed) && styles.btnDisabled]}
-          onPress={onAllIn}
-          disabled={busy || !allInAllowed}
-        >
-          <Text style={[styles.btnText, { color: theme.badgeBB, fontFamily: displayFont, fontWeight: 'normal' }]}>All-In</Text>
-        </TouchableOpacity>
-      </View>
-      {canStraddle && (
-        <TouchableOpacity style={[styles.straddleBtn, { borderColor: theme.accent }, busy && styles.btnDisabled]} onPress={onStraddle} disabled={busy}>
-          <Text style={[styles.straddleText, { color: theme.accent, fontFamily: displayFont, fontWeight: 'normal' }]}>
-            Post Straddle (<Text style={{ fontFamily: monoFont }}>${straddleAmount}</Text>)
-          </Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  );
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${title}${detail ? ` ${detail}` : ''}`}
+    accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
+    style={({pressed}) => [styles.action,compact&&{flexBasis:'45%'},{backgroundColor:primary?theme.tableAccent:theme.surfaceAlt,borderColor:primary?theme.tableAccent:theme.border,opacity:disabled?0.45:pressed?0.72:1}]}>
+    <Text style={{color:primary?theme.tableAccentText:danger?theme.red:theme.text,fontFamily:displayFont,fontSize:17}}>{title}</Text>
+    {!!detail && <Text style={{color:primary?theme.tableAccentText:theme.textSecondary,fontFamily:monoFont,fontSize:13,marginTop:3}}>{detail}</Text>}
+  </Pressable>;
 }
 
-// Sizing follows the 44pt-minimum-touch-target rule throughout: these are the buttons people hammer mid-hand,
-// often one-handed with the phone flat on a table, so every primary control is at least 48pt tall with full-width
-// rows — no small centered pills where a mis-tap folds your hand.
-const styles = StyleSheet.create({
-  bar: { paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: 1 },
-  row: { flexDirection: 'row', gap: 10 },
-  btn: { flex: 1, minHeight: 48, paddingVertical: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  btnOutline: { backgroundColor: 'transparent', borderWidth: 1 },
-  btnDisabled: { opacity: 0.5 },
-  btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 16 },
-  btnSubText: { fontSize: 10, fontWeight: '600', marginTop: 1 },
-  straddleBtn: { marginTop: 10, minHeight: 44, paddingVertical: 10, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  straddleText: { fontWeight: '600', fontSize: 14 },
-  raiseAmount: { fontSize: 32, fontWeight: '700', textAlign: 'center' },
-  raiseRange: { fontSize: 12, textAlign: 'center', marginTop: 2, marginBottom: 6 },
-  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  slider: { flex: 1, height: 44 },
-  stepBtn: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepBtnText: { fontSize: 22, fontWeight: '700', lineHeight: 24 },
-  quickRow: { flexDirection: 'row', gap: 10, marginTop: 6, flexWrap: 'wrap' },
-  quickBtn: { flexGrow: 1, flexBasis: '22%', minHeight: 44, paddingVertical: 11, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  quickBtnText: { fontWeight: '600', fontSize: 14 },
-  raiseBtnRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
-  cancelBtn: { minHeight: 48, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
-  cancelText: { fontSize: 15 },
-  // Confirm grows to fill the row: committing the raise is the dominant action here, and a wide target beats a
-  // small right-aligned pill when the phone's lying flat on the table.
-  confirmRaiseBtn: { flex: 1, minHeight: 48, paddingVertical: 13, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  confirmRaiseText: { fontWeight: '700', fontSize: 16 },
+// Keeps betting controls visible and opens a separate raise builder with an explicit total and contribution preview.
+export default function ActionBar({ toCall,canCheck,myStack,myStreetBet,minRaiseTotal,maxRaiseTotal,chipDenominations,
+  canStraddle,straddleAmount,busy,raiseAllowed=true,allInAllowed=true,onFold,onCheck,onCall,onRaise,onAllIn,onStraddle,actorName }) {
+  const { theme } = useTheme();
+  const { width,height } = useWindowDimensions();
+  const landscape = width > height;
+  const [raiseOpen,setRaiseOpen] = useState(false);
+  const [raiseValue,setRaiseValue] = useState(String(minRaiseTotal));
+  const [error,setError] = useState(null);
+  const step = chipDenominations?.[0] || 1;
+  const canRaise = raiseAllowed && maxRaiseTotal > minRaiseTotal;
+  const target = Number(raiseValue);
+  const valid = Number.isSafeInteger(target) && target >= minRaiseTotal && target <= maxRaiseTotal;
+  const match = myStreetBet + toCall;
+  // Resets the amount and error when the player opens a new raise decision.
+  const openRaise = () => { setRaiseValue(String(minRaiseTotal)); setError(null); setRaiseOpen(true); };
+  // Applies one chip increment while keeping the raise total inside its legal range.
+  const nudge = (amount) => { setRaiseValue(String(Math.max(minRaiseTotal,Math.min(maxRaiseTotal,(valid?target:minRaiseTotal)+amount)))); setError(null); };
+  // Validates an exact whole-chip target before committing the raise to the transaction handler.
+  const confirm = () => {
+    try {
+      const amount = parseChipAmount(raiseValue,{label:'Raise total'});
+      if (amount < minRaiseTotal || amount > maxRaiseTotal) throw new Error(`Choose a total from $${minRaiseTotal} to $${maxRaiseTotal}.`);
+      setRaiseOpen(false); onRaise(amount);
+    } catch (cause) { setError(cause.message); }
+  };
+  return <>
+    <View style={[styles.bar,landscape&&styles.landscapeBar,{backgroundColor:theme.surface,borderTopColor:theme.border}]}>
+      <View style={[styles.context,landscape&&styles.landscapeContext]}><Text accessibilityLiveRegion="polite" style={{color:theme.text,fontFamily:displayFont,fontSize:16}}>{actorName?`${actorName}’s turn`:'Your turn'}</Text><Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:12}}>{canCheck?'Check available':`${Math.min(toCall,myStack)} to call`}</Text></View>
+      <View style={[styles.actions,landscape&&{flex:1},width<480 && styles.compact]}>
+        <ActionButton compact={width<480} title="Fold" detail={landscape?null:"Leave this hand"} danger disabled={busy} onPress={onFold} />
+        <ActionButton compact={width<480} title={canCheck?'Check':'Call'} detail={canCheck?(landscape?null:'No chips needed'):`$${Math.min(toCall,myStack)}${toCall>=myStack?' · all-in':''}`} disabled={busy} onPress={canCheck?onCheck:onCall} />
+        <ActionButton compact={width<480} title="Raise" primary detail={canRaise?`To $${minRaiseTotal}+`:raiseAllowed?'All-in only':'Not reopened'} disabled={busy||!canRaise} onPress={openRaise} />
+        <ActionButton compact={width<480} title="All-in" detail={`$${myStack}`} disabled={busy||!allInAllowed} onPress={onAllIn} />
+      </View>
+      {!raiseAllowed && !landscape && <Text style={{color:theme.textSecondary,fontSize:12,marginTop:8}}>The short all-in has not reopened your raise. You can call or fold.</Text>}
+      {canStraddle && <Button variant="secondary" label={`Post straddle · $${straddleAmount}`} disabled={busy} onPress={onStraddle} style={{marginTop:landscape?0:8,...(landscape?{flexBasis:'100%'}:{})}} />}
+    </View>
+    <Sheet visible={raiseOpen} title="Build your raise" onClose={() => setRaiseOpen(false)}>
+      <Text style={{color:theme.textSecondary}}>Raise to this total</Text>
+      <TextInput accessibilityLabel="Raise total" keyboardType="number-pad" value={raiseValue} onChangeText={(text) => {setRaiseValue(text);setError(null);}}
+        style={[styles.amountInput,{color:theme.text,borderColor:error?theme.red:theme.border,backgroundColor:theme.inputBg,fontFamily:monoFont}]} />
+      <Text style={{color:theme.textSecondary,lineHeight:20,fontFamily:monoFont}}>Min ${minRaiseTotal} · Max ${maxRaiseTotal}</Text>
+      {valid && <View style={[styles.preview,{backgroundColor:theme.accentSoft}]}><Text style={{color:theme.text}}>Add to pot <Text style={{fontFamily:monoFont}}>${target-myStreetBet}</Text></Text><Text style={{color:theme.text}}>Stack after <Text style={{fontFamily:monoFont}}>${maxRaiseTotal-target}</Text></Text><Text style={{color:theme.textSecondary}}>Raises the bet by <Text style={{fontFamily:monoFont}}>${target-match}</Text></Text></View>}
+      <View style={styles.sliderRow}><Button label="−" variant="secondary" hint={`Decrease by ${step} chips`} onPress={() => nudge(-step)} disabled={busy || (valid && target<=minRaiseTotal)} /><Slider accessibilityLabel="Raise total slider" style={{flex:1,height:48}} minimumValue={minRaiseTotal} maximumValue={maxRaiseTotal} step={1} value={valid?target:minRaiseTotal} onValueChange={(value) => {setRaiseValue(String(Math.round(value)));setError(null);}} minimumTrackTintColor={theme.accent} maximumTrackTintColor={theme.border} thumbTintColor={theme.accent} /><Button label="+" variant="secondary" hint={`Increase by ${step} chips`} onPress={() => nudge(step)} disabled={busy || (valid && target>=maxRaiseTotal)} /></View>
+      <View style={styles.chips}>{(chipDenominations||[]).map((amount) => <Button key={amount} variant="secondary" style={{flexGrow:1}} label={`+$${amount}`} onPress={() => nudge(amount)} disabled={busy || (valid && target>=maxRaiseTotal)} />)}</View>
+      {!!error && <Text accessibilityRole="alert" style={{color:theme.red}}>{error}</Text>}
+      <Button label={valid?`Raise to $${target}`:'Confirm raise'} disabled={busy} onPress={confirm} />
+      <Button variant="secondary" label="Cancel" onPress={() => setRaiseOpen(false)} />
+    </Sheet>
+  </>;
+}
+const styles=StyleSheet.create({
+  bar:{paddingHorizontal:16,paddingVertical:12,borderTopWidth:1},context:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:10,gap:12},
+  landscapeBar:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,paddingHorizontal:12,paddingVertical:7},landscapeContext:{flexDirection:'column',alignItems:'flex-start',justifyContent:'center',width:105,marginBottom:0,gap:3},
+  actions:{flexDirection:'row',gap:10},compact:{flexWrap:'wrap'},action:{flex:1,minWidth:82,minHeight:52,borderRadius:12,borderWidth:1,alignItems:'center',justifyContent:'center',padding:8},
+  amountInput:{minHeight:64,borderWidth:1,borderRadius:12,paddingHorizontal:16,fontSize:30},preview:{padding:16,borderRadius:12,gap:8},sliderRow:{flexDirection:'row',alignItems:'center',gap:10},chips:{flexDirection:'row',flexWrap:'wrap',gap:8},
 });

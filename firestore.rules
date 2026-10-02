@@ -95,6 +95,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && (request.auth.uid == uid || isAcceptedFriend(uid));
       allow list: if false;
       allow write: if isSignedIn() && request.auth.uid == uid;
+      match /sessionLinks/{gameCode} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn() && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(uid))
+          && request.resource.data.keys().hasOnly(['gameCode','visitedAt'])
+          && request.resource.data.gameCode == gameCode && request.resource.data.visitedAt is timestamp;
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
       match /sessionResults/{gameCode} {
         allow read: if isSignedIn() && request.auth.uid == uid;
         allow create, update: if isSignedIn() && request.auth.uid == uid && resultIsFinal(gameCode,uid);

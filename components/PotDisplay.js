@@ -5,26 +5,25 @@ import { monoFont } from '../theme/fonts';
 
 const STREET_LABELS = { preflop: 'Pre-Flop', flop: 'Flop', turn: 'Turn', river: 'River' };
 
-// Shows the current pot size and betting street at the center of the table. The amount is the visual centerpiece
-// of the whole screen: large, bold, and glowing in the accent color, with a soft radial backdrop behind it.
-// `currentBetToMatch` (when there's a live bet) is shown as a smaller line beneath the street, so it's unambiguous
-// what everyone still needs to call regardless of whose turn it is.
-export default function PotDisplay({ pot, street, currentBetToMatch }) {
+// Shows the pot and betting street with a quiet, high-contrast amount on the felt table.
+export default function PotDisplay({ pot, street, currentBetToMatch, compact = false, inline = false, table = false }) {
   const { theme } = useTheme();
   return (
-    <View style={styles.container}>
+    <View style={[styles.container,inline&&{flexDirection:'row',gap:12,flexWrap:'wrap'}]}>
       <Text style={[styles.potLabel, { color: theme.textSecondary }]}>POT</Text>
       <Text
         style={[
           styles.potAmount,
+          compact && { fontSize: 32, lineHeight: 38, textShadowRadius: 0 },
           {
-            color: theme.accent,
+            color: table ? theme.text : theme.accent,
             fontFamily: monoFont,
             textShadowColor: theme.accent,
+            ...(table ? {textShadowRadius:0,fontSize:compact?28:38,lineHeight:compact?32:44} : {}),
           },
         ]}
       >
-        ${pot}
+        {table ? pot : `$${pot}`}
       </Text>
       {street && <Text style={[styles.street, { color: theme.textSecondary }]}>{STREET_LABELS[street] || street}</Text>}
       {!!currentBetToMatch && (
