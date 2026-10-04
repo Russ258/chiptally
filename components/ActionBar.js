@@ -40,33 +40,31 @@ export default function ActionBar({ toCall,canCheck,myStack,myStreetBet,minRaise
   const confirm = () => {
     try {
       const amount = parseChipAmount(raiseValue,{label:'Raise total'});
-      if (amount < minRaiseTotal || amount > maxRaiseTotal) throw new Error(`Choose a total from $${minRaiseTotal} to $${maxRaiseTotal}.`);
+      if (amount < minRaiseTotal || amount > maxRaiseTotal) throw new Error(`Choose a total from ${minRaiseTotal} to ${maxRaiseTotal}.`);
       setRaiseOpen(false); onRaise(amount);
     } catch (cause) { setError(cause.message); }
   };
   return <>
     <View style={[styles.bar,landscape&&styles.landscapeBar,{backgroundColor:theme.surface,borderTopColor:theme.border}]}>
-      <View style={[styles.context,landscape&&styles.landscapeContext]}><Text accessibilityLiveRegion="polite" style={{color:theme.text,fontFamily:displayFont,fontSize:16}}>{actorName?`${actorName}’s turn`:'Your turn'}</Text><Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:12}}>{canCheck?'Check available':`${Math.min(toCall,myStack)} to call`}</Text></View>
+      <View style={[styles.context,landscape&&styles.landscapeContext]}><Text accessibilityLiveRegion="polite" style={{color:theme.text,fontFamily:displayFont,fontSize:16}}>{actorName?`Playing for ${actorName}`:'Your turn'}</Text><Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:12}}>{canCheck?'Check available':`${Math.min(toCall,myStack)} to call`}</Text></View>
       <View style={[styles.actions,landscape&&{flex:1},width<480 && styles.compact]}>
         <ActionButton compact={width<480} title="Fold" detail={landscape?null:"Leave this hand"} danger disabled={busy} onPress={onFold} />
-        <ActionButton compact={width<480} title={canCheck?'Check':'Call'} detail={canCheck?(landscape?null:'No chips needed'):`$${Math.min(toCall,myStack)}${toCall>=myStack?' · all-in':''}`} disabled={busy} onPress={canCheck?onCheck:onCall} />
-        <ActionButton compact={width<480} title="Raise" primary detail={canRaise?`To $${minRaiseTotal}+`:raiseAllowed?'All-in only':'Not reopened'} disabled={busy||!canRaise} onPress={openRaise} />
-        <ActionButton compact={width<480} title="All-in" detail={`$${myStack}`} disabled={busy||!allInAllowed} onPress={onAllIn} />
+        <ActionButton compact={width<480} primary title={canCheck?'Check':'Call'} detail={canCheck?(landscape?null:'No chips needed'):`${Math.min(toCall,myStack)}${toCall>=myStack?' · all-in':''}`} disabled={busy} onPress={canCheck?onCheck:onCall} />
+        <ActionButton compact={width<480} title="Raise" detail={canRaise?`To ${minRaiseTotal}+`:raiseAllowed?'All-in only':'Not reopened'} disabled={busy||!canRaise} onPress={openRaise} />
+        <ActionButton compact={width<480} title="All-in" detail={`${myStack}`} disabled={busy||!allInAllowed} onPress={onAllIn} />
       </View>
       {!raiseAllowed && !landscape && <Text style={{color:theme.textSecondary,fontSize:12,marginTop:8}}>The short all-in has not reopened your raise. You can call or fold.</Text>}
-      {canStraddle && <Button variant="secondary" label={`Post straddle · $${straddleAmount}`} disabled={busy} onPress={onStraddle} style={{marginTop:landscape?0:8,...(landscape?{flexBasis:'100%'}:{})}} />}
+      {canStraddle && <Button variant="secondary" label={`Post straddle · ${straddleAmount}`} disabled={busy} onPress={onStraddle} style={{marginTop:landscape?0:8,...(landscape?{flexBasis:'100%'}:{})}} />}
     </View>
-    <Sheet visible={raiseOpen} title="Build your raise" onClose={() => setRaiseOpen(false)}>
+    <Sheet visible={raiseOpen} title="Build your raise" onClose={() => setRaiseOpen(false)} footer={<Button label={valid?`Raise to ${target}`:'Confirm raise'} disabled={busy || !valid} onPress={confirm} />}>
       <Text style={{color:theme.textSecondary}}>Raise to this total</Text>
       <TextInput accessibilityLabel="Raise total" keyboardType="number-pad" value={raiseValue} onChangeText={(text) => {setRaiseValue(text);setError(null);}}
         style={[styles.amountInput,{color:theme.text,borderColor:error?theme.red:theme.border,backgroundColor:theme.inputBg,fontFamily:monoFont}]} />
-      <Text style={{color:theme.textSecondary,lineHeight:20,fontFamily:monoFont}}>Min ${minRaiseTotal} · Max ${maxRaiseTotal}</Text>
-      {valid && <View style={[styles.preview,{backgroundColor:theme.accentSoft}]}><Text style={{color:theme.text}}>Add to pot <Text style={{fontFamily:monoFont}}>${target-myStreetBet}</Text></Text><Text style={{color:theme.text}}>Stack after <Text style={{fontFamily:monoFont}}>${maxRaiseTotal-target}</Text></Text><Text style={{color:theme.textSecondary}}>Raises the bet by <Text style={{fontFamily:monoFont}}>${target-match}</Text></Text></View>}
+      <Text style={{color:theme.textSecondary,lineHeight:20,fontFamily:monoFont}}>Min {minRaiseTotal} · Max {maxRaiseTotal}</Text>
+      {valid && <View style={[styles.preview,{backgroundColor:theme.accentSoft}]}><Text style={{color:theme.text}}>Add to pot <Text style={{fontFamily:monoFont}}>{target-myStreetBet}</Text></Text><Text style={{color:theme.text}}>Stack after <Text style={{fontFamily:monoFont}}>{maxRaiseTotal-target}</Text></Text><Text style={{color:theme.textSecondary}}>Raises the bet by <Text style={{fontFamily:monoFont}}>{target-match}</Text></Text></View>}
       <View style={styles.sliderRow}><Button label="−" variant="secondary" hint={`Decrease by ${step} chips`} onPress={() => nudge(-step)} disabled={busy || (valid && target<=minRaiseTotal)} /><Slider accessibilityLabel="Raise total slider" style={{flex:1,height:48}} minimumValue={minRaiseTotal} maximumValue={maxRaiseTotal} step={1} value={valid?target:minRaiseTotal} onValueChange={(value) => {setRaiseValue(String(Math.round(value)));setError(null);}} minimumTrackTintColor={theme.accent} maximumTrackTintColor={theme.border} thumbTintColor={theme.accent} /><Button label="+" variant="secondary" hint={`Increase by ${step} chips`} onPress={() => nudge(step)} disabled={busy || (valid && target>=maxRaiseTotal)} /></View>
-      <View style={styles.chips}>{(chipDenominations||[]).map((amount) => <Button key={amount} variant="secondary" style={{flexGrow:1}} label={`+$${amount}`} onPress={() => nudge(amount)} disabled={busy || (valid && target>=maxRaiseTotal)} />)}</View>
+      <View style={styles.chips}>{(chipDenominations||[]).map((amount) => <Button key={amount} variant="secondary" style={{flexGrow:1}} label={`+${amount}`} onPress={() => nudge(amount)} disabled={busy || (valid && target>=maxRaiseTotal)} />)}</View>
       {!!error && <Text accessibilityRole="alert" style={{color:theme.red}}>{error}</Text>}
-      <Button label={valid?`Raise to $${target}`:'Confirm raise'} disabled={busy} onPress={confirm} />
-      <Button variant="secondary" label="Cancel" onPress={() => setRaiseOpen(false)} />
     </Sheet>
   </>;
 }

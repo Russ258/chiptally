@@ -72,6 +72,15 @@ async function main() {
     chipDenominations:[1,2,5,10],currentHandNumber:0,dealerSeatIndex:null,sbSeatIndex:null,bbSeatIndex:null,utgSeatIndex:null,
     currentTurnSeatIndex:null,currentStreet:null,currentBetToMatch:0,lastAggressorSeatIndex:null,pot:0 };
   let code;
+  await check('hosting is free for anonymous and permanent accounts without purchase access', async () => {
+    const freeSettings = { ...settings, hostUid: stranger.uid };
+    await firestore.setDoc(firestore.doc(firestore.collection(stranger.db,'games')),freeSettings);
+    await authApi.linkWithCredential(stranger.auth.currentUser, authApi.EmailAuthProvider.credential(`host-${stranger.uid}@example.test`, 'local-emulator-only-password'));
+    await firestore.setDoc(firestore.doc(firestore.collection(stranger.db,'games')),freeSettings);
+    await denied(() => firestore.setDoc(firestore.doc(stranger.db,'games','FAKE'),{...settings,hostUid:host.uid}));
+    await denied(() => firestore.setDoc(firestore.doc(host.db,'hostingAccess',host.uid),{active:true,source:'revenuecat',verifiedAt:firestore.serverTimestamp()}));
+    await denied(() => firestore.getDoc(firestore.doc(stranger.db,'hostingAccess',host.uid)));
+  });
   await check('atomic game creation and initial host membership', async () => {
     code = await hostLoad('gameCode').createGameWithCode(host.uid,settings,hostLoad('players').buildPlayerDoc('Host'));
     assert.equal((await firestore.getDoc(firestore.doc(host.db,'games',code))).data().hostUid,host.uid);
@@ -155,6 +164,14 @@ async function main() {
     assert.equal(hostLoad('sessions').sessionRoute(sessions[0]),'Settlement');
     assert.equal(sessions[0].net,-2);
   });
+  await check('a profile without an avatar saves its name and mirrors a null public photo', async () => {
+    await hostLoad('profile').saveProfile({ displayName: 'Host', photoURL: null });
+    await host.auth.currentUser.reload();
+    assert.equal(host.auth.currentUser.displayName, 'Host');
+    const profile = (await firestore.getDoc(firestore.doc(host.db, 'publicProfiles', host.uid))).data();
+    assert.equal(profile.displayName, 'Host');
+    assert.equal(profile.photoURL, null);
+  });
   await check('private totals require accepted friendship; public identity has no totals', async () => {
     await hostLoad('profile').syncPublicProfile(host.auth.currentUser);
     await memberLoad('profile').syncPublicProfile(member.auth.currentUser);
@@ -168,6 +185,16 @@ async function main() {
     await denied(() => firestore.getDoc(firestore.doc(host.db,'users',member.uid)));
     await memberLoad('friendships').respondToFriendRequest(friendshipId,true);
     assert.equal((await firestore.getDoc(firestore.doc(host.db,'users',member.uid))).data().totalNet,4);
+  });
+  await check('friend shared history compares only final results in games both joined', async () => {
+    const ownSessions = await hostLoad('sessions').fetchMySessions(host.uid);
+    const shared = await hostLoad('sessions').fetchSharedSessions(member.uid, ownSessions);
+    assert.equal(shared.length, 1);
+    assert.equal(shared[0].net, -2);
+    assert.equal(shared[0].friendNet, 4);
+    assert.equal((await hostLoad('sessions').fetchSharedSessions(stranger.uid, ownSessions)).length, 0);
+    const active = ownSessions.map(session => ({ ...session, status: 'active' }));
+    assert.equal((await hostLoad('sessions').fetchSharedSessions(member.uid, active)).length, 0);
   });
   await check('friend codes are reserved and readable without private profile queries', async () => {
     const code=await memberLoad('friendCode').ensureFriendCode(member.uid);

@@ -1,41 +1,64 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform } from 'react-native';
 import { useAuth } from '../contexts/AuthContext';
-import { useTheme } from '../contexts/ThemeContext';
-import { useDialog } from '../contexts/DialogContext';
 import { joinGameByCode } from '../lib/gameCode';
-import { monoFont, displayFont } from '../theme/fonts';
+import { saveProfile } from '../lib/profile';
+import { rememberSession } from '../lib/sessions';
+import { PhonePage, PageHeading, Field, Notice } from '../components/PhoneUI';
+import Button from '../components/Button';
 
-// Opens a code-bearing QR link and confirms membership before entering the lobby or completed settlement.
-export default function JoinScreen({ route, navigation }) {
-  const { user } = useAuth();
-  const { theme } = useTheme();
-  const { alert } = useDialog();
+// Uses one phone form for both typed game codes and QR links, preserving existing membership.
+export default function JoinScreen({
+  route,
+  navigation
+}) {
+  const {
+    user,
+    refreshUser
+  } = useAuth();
+  const [code, setCode] = useState(String(route.params?.gameCode || '').toUpperCase());
   const [name, setName] = useState(user.displayName || '');
   const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState({});
   const busyRef = useRef(false);
-  const gameCode = String(route.params?.gameCode || '').toUpperCase();
-  // Joins the linked game once, preserving existing seat and buy-in data.
+  // Confirms the code and identity once before opening seat selection or completed results.
   const join = async () => {
-    if (busyRef.current) return;
+    const validation = {};
+    if (!code.trim()) validation.code = 'Enter the code shared by your host.';
+    if (!name.trim()) validation.name = 'Enter the name your friends know you by.';
+    setErrors(validation);
+    if (Object.keys(validation).length || busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    const gameCode = code.trim().toUpperCase();
     try {
-      const status = await joinGameByCode(gameCode,user.uid,name,user.photoURL);
-      navigation.replace(status === 'complete' ? 'Settlement' : 'Lobby',{gameCode});
-    } catch (e) { alert('Could not join',e.message); }
-    finally { busyRef.current = false; setBusy(false); }
+      const status = await joinGameByCode(gameCode, user.uid, name.trim(), user.photoURL);
+      if (!user.displayName) {
+        try {
+          await saveProfile({
+            displayName: name.trim(),
+            photoURL: user.photoURL || null
+          });
+          await refreshUser();
+        } catch (_) {}
+      }
+      rememberSession(user.uid, gameCode);
+      navigation.replace(status === 'complete' ? 'Settlement' : 'Lobby', {
+        gameCode,
+        wantsSeat: true
+      });
+    } catch (e) {
+      setErrors({
+        general: e.message
+      });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
   };
-  return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex:1,backgroundColor:theme.background,justifyContent:'center',padding:24}}>
-      <Text style={{color:theme.text,fontFamily:displayFont,fontSize:24,textAlign:'center'}}>Join Game</Text>
-      <Text style={{color:theme.accent,fontFamily:monoFont,fontSize:32,textAlign:'center',marginVertical:20}}>{gameCode}</Text>
-      <Text style={{color:theme.textSecondary,marginBottom:8}}>Your name</Text>
-      <TextInput accessibilityLabel="Your name" value={name} onChangeText={setName} placeholder="Your name" placeholderTextColor={theme.textSecondary}
-        style={{color:theme.text,backgroundColor:theme.inputBg,borderColor:theme.border,borderWidth:1,borderRadius:8,paddingHorizontal:14,minHeight:48,marginBottom:16}} />
-      <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={join} style={{backgroundColor:theme.accent,minHeight:48,borderRadius:8,justifyContent:'center',alignItems:'center'}}>
-        <Text style={{color:theme.accentText,fontFamily:displayFont}}>{busy?'Joining…':'Join Game'}</Text>
-      </TouchableOpacity>
-    </KeyboardAvoidingView>
-  );
+  return <PhonePage footer={<Button label="Continue to table" onPress={join} busy={busy} />}>
+    <PageHeading eyebrow="JOIN YOUR FRIENDS" title="There’s a seat for you" detail="Enter the game code, then confirm your seat and buy-in." />
+    <Field numeric label="Game code" value={code} onChangeText={setCode} autoCapitalize="characters" error={errors.code} placeholder="ABCD" />
+    <Field label="Your name" value={name} onChangeText={setName} autoComplete="name" error={errors.name} onSubmitEditing={join} />
+    <Notice error message={errors.general} />
+  </PhonePage>;
 }

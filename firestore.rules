@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     // Identifies an authenticated player, including anonymous sessions.
-    function isSignedIn() { return request.auth != null; }
+    function isSignedIn() { return request.auth != null && !exists(/databases/$(database)/documents/deletedAccounts/$(request.auth.uid)); }
     // Identifies the host without permitting ownership changes.
     function isHost(gameCode) {
       return isSignedIn() && get(/databases/$(database)/documents/games/$(gameCode)).data.hostUid == request.auth.uid;
@@ -29,31 +29,54 @@ service cloud.firestore {
     // Validates whole chip units while avoiding unsafe JavaScript-sized amounts.
     function validAmount(amount) { return amount is int && amount >= 0 && amount <= 9007199254740991; }
     // Verifies a saved result against the immutable completed game and the owner's final balance.
-    function resultIsFinal(gameCode, uid) {
+    function finalResultMatches(gameCode, uid, result) {
       let game = get(/databases/$(database)/documents/games/$(gameCode)).data;
       let player = get(/databases/$(database)/documents/games/$(gameCode)/players/$(uid)).data;
       return game.status == 'complete' && game.pot == 0 && game.currentStreet == null && game.currentTurnSeatIndex == null
-        && request.resource.data.gameCode == gameCode
-        && request.resource.data.totalBuyIn == player.totalBuyIn
-        && request.resource.data.finalStack == player.stack
-        && request.resource.data.net == player.stack - player.totalBuyIn;
+        && result.gameCode == gameCode
+        && result.totalBuyIn == player.totalBuyIn
+        && result.finalStack == player.stack
+        && result.net == player.stack - player.totalBuyIn;
     }
 
+    // Allows a client lifetime-total change only alongside its exact newly recorded final result.
+    function validTotalUpdate(uid) {
+      let code = request.resource.data.get('lastResultGameCode', '');
+      let path = /databases/$(database)/documents/users/$(uid)/sessionResults/$(code);
+      let result = getAfter(path).data;
+      let oldNet = exists(path) ? get(path).data.get('net', 0) : 0;
+      let oldTotal = resource == null ? 0 : resource.data.get('totalNet', 0);
+      return code is string && code.matches('[A-Z2-9]{4}')
+        && request.resource.data.totalNet is int
+        && finalResultMatches(code, uid, result)
+        && request.resource.data.totalNet == oldTotal + result.net - oldNet;
+    }
+    match /hostingAccess/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
     match /games/{gameCode} {
       // Point lookups keep join-by-code working, while listing every table is disallowed.
       allow get: if isSignedIn();
       allow list: if false;
       allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid
+        && !request.resource.data.keys().hasAny(['resultsRecorded','resultsRecordedAt'])
+        && (!('groupId' in request.resource.data) || request.resource.data.groupId == null || (exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId)) && request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.members))
         && request.resource.data.status == 'lobby' && request.resource.data.pot == 0
         && request.resource.data.currentStreet == null && request.resource.data.currentTurnSeatIndex == null
         && request.resource.data.seatCount is int && request.resource.data.seatCount >= 2 && request.resource.data.seatCount <= 9;
       // Trusted members still execute betting transactions; completed sessions and host identity are immutable.
       allow update: if canReadTable(gameCode) && resource.data.status != 'complete'
         && request.resource.data.hostUid == resource.data.hostUid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['resultsRecorded','resultsRecordedAt','groupId'])
         && (request.resource.data.status != 'complete'
           || (isHost(gameCode) && resource.data.currentTurnSeatIndex == null && resource.data.currentStreet == null && resource.data.pot == 0));
       allow delete: if false;
 
+      match /payments/{paymentId} {
+        allow read: if canReadTable(gameCode);
+        allow write: if false;
+      }
       match /seats/{seatIndex} {
         allow read: if canReadTable(gameCode);
         allow create: if isSignedIn() && gameIsActive(gameCode)
@@ -94,7 +117,15 @@ service cloud.firestore {
     match /users/{uid} {
       allow get: if isSignedIn() && (request.auth.uid == uid || isAcceptedFriend(uid));
       allow list: if false;
-      allow write: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && (!('totalNet' in request.resource.data) || validTotalUpdate(uid));
+      allow update: if isSignedIn() && request.auth.uid == uid
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalNet']) || validTotalUpdate(uid));
+      allow delete: if false;
+      match /pushDevices/{deviceId} {
+        allow read: if isSignedIn() && request.auth.uid == uid;
+        allow write: if false;
+      }
       match /sessionLinks/{gameCode} {
         allow read: if isSignedIn() && request.auth.uid == uid;
         allow create, update: if isSignedIn() && request.auth.uid == uid
@@ -105,9 +136,29 @@ service cloud.firestore {
       }
       match /sessionResults/{gameCode} {
         allow read: if isSignedIn() && request.auth.uid == uid;
-        allow create, update: if isSignedIn() && request.auth.uid == uid && resultIsFinal(gameCode,uid);
+        allow create, update: if isSignedIn() && request.auth.uid == uid && finalResultMatches(gameCode,uid,request.resource.data);
         allow delete: if false;
       }
+    }
+    match /deletedAccounts/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+    match /groups/{groupId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.members;
+      allow create: if isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.keys().hasOnly(['name','ownerUid','members','archived','createdAt'])
+        && request.resource.data.ownerUid == request.auth.uid && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.archived == false && request.resource.data.createdAt is timestamp
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+      allow update: if isSignedIn() && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+      allow delete: if false;
+    }
+    match /invitations/{invitationId} {
+      allow read: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+      allow write: if false;
     }
     match /publicProfiles/{uid} {
       allow get: if isSignedIn();

@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { initializeApp } from 'firebase/app';
 import { getAuth, initializeAuth, getReactNativePersistence, connectAuthEmulator } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { getFunctions, connectFunctionsEmulator } from 'firebase/functions';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -37,6 +38,7 @@ function createAuth() {
 
 export const auth = createAuth();
 export const db = isFirebaseConfigured ? getFirestore(app) : null;
+export const functions = isFirebaseConfigured ? getFunctions(app, 'us-central1') : null;
 export const storage = isFirebaseConfigured ? getStorage(app) : null;
 
 // Explicit demo projects can use local emulators without ever redirecting a production project's traffic.
@@ -45,4 +47,5 @@ if (app && firebaseConfig.projectId.startsWith('demo-') && process.env.EXPO_PUBL
   connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
   connectFirestoreEmulator(db, host, 8080);
   connectStorageEmulator(storage, host, 9199);
+  connectFunctionsEmulator(functions, host, 5001);
 }

@@ -7,6 +7,7 @@ export default function ThemeToggle() {
   const { isDark, toggleTheme, theme } = useTheme();
   return (
     <TouchableOpacity
+      accessibilityRole="button" accessibilityLabel={`Switch to ${isDark ? 'light' : 'dark'} appearance`}
       onPress={toggleTheme}
       style={[styles.btn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
     >
@@ -17,7 +18,7 @@ export default function ThemeToggle() {
 
 const styles = StyleSheet.create({
   btn: {
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1,
+    minHeight: 48, minWidth: 80, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, borderWidth: 1,
     marginRight: 12, alignItems: 'center', justifyContent: 'center',
   },
   label: { fontSize: 12, fontWeight: '600' },

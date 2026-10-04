@@ -23,12 +23,12 @@ export default function PotDisplay({ pot, street, currentBetToMatch, compact = f
           },
         ]}
       >
-        {table ? pot : `$${pot}`}
+        {table ? pot : `${pot}`}
       </Text>
       {street && <Text style={[styles.street, { color: theme.textSecondary }]}>{STREET_LABELS[street] || street}</Text>}
       {!!currentBetToMatch && (
         <Text style={[styles.betToMatch, { color: theme.badgeBB, fontFamily: monoFont }]}>
-          Bet to match ${currentBetToMatch}
+          Bet to match {currentBetToMatch}
         </Text>
       )}
     </View>

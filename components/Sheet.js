@@ -1,32 +1,86 @@
 import React from 'react';
 import { Modal, View, Text, Pressable, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import { useReducedMotion } from '../hooks/useReducedMotion';
 import { displayFont } from '../theme/fonts';
 
 // Presents a scrollable, keyboard-aware control sheet with an explicit close button and native back handling.
-export default function Sheet({ visible, title, onClose, children }) {
-  const { theme } = useTheme();
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}
-    supportedOrientations={['portrait','landscape']}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={[styles.overlay, { backgroundColor: theme.dialogOverlay }]}>
-      <View style={[styles.sheet, { backgroundColor: theme.surface, borderColor: theme.border }]} accessibilityViewIsModal>
+export default function Sheet({
+  visible,
+  title,
+  onClose,
+  children,
+  footer
+}) {
+  const {
+    theme
+  } = useTheme();
+  const reduced = useReducedMotion();
+  return <Modal visible={visible} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.overlay, {
+      backgroundColor: theme.dialogOverlay
+    }]}>
+      <View style={[styles.sheet, {
+        backgroundColor: theme.surface,
+        borderColor: theme.border
+      }]} accessibilityViewIsModal>
         <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, { color: theme.text, fontFamily: displayFont }]}>{title}</Text>
+          <Text accessibilityRole="header" style={[styles.title, {
+            color: theme.text,
+            fontFamily: displayFont
+          }]}>{title}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={styles.close}>
-            <Text style={{ color: theme.textSecondary }}>Close</Text>
+            <Text style={{
+              color: theme.textSecondary
+            }}>Close</Text>
           </Pressable>
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView>
+        <ScrollView key={title} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView>
+        {footer && <View style={{
+          padding: 16,
+          borderTopWidth: 1,
+          borderTopColor: theme.border
+        }}>{footer}</View>}
       </View>
     </KeyboardAvoidingView>
   </Modal>;
 }
 const styles = StyleSheet.create({
-  overlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 },
-  sheet: { width: '100%', maxWidth: 520, maxHeight: '90%', borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 20, paddingRight: 8, paddingTop: 8 },
-  title: { fontSize: 22, flex: 1 },
-  close: { minWidth: 64, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  content: { padding: 20, paddingTop: 12, gap: 12 },
+  overlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16
+  },
+  sheet: {
+    width: '100%',
+    maxWidth: 520,
+    maxHeight: '90%',
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden'
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingLeft: 20,
+    paddingRight: 8,
+    paddingTop: 8
+  },
+  title: {
+    fontSize: 22,
+    flex: 1
+  },
+  close: {
+    minWidth: 64,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  content: {
+    padding: 20,
+    paddingTop: 12,
+    gap: 12
+  }
 });

@@ -43,3 +43,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# Purchase verification server secrets
+functions/.secret.local
+functions/.env
+functions/.env.*

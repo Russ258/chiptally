@@ -5,6 +5,7 @@ service firebase.storage {
       // Allows authenticated players to display avatars while only their owner can upload a small image.
       allow read: if request.auth != null;
       allow create, update: if request.auth != null && request.auth.uid == uid
+        && !firestore.exists(/databases/(default)/documents/deletedAccounts/$(uid))
         && request.resource.size <= 5 * 1024 * 1024 && request.resource.contentType.matches('image/.*');
       // Lets an owner remove an avatar without trying to inspect a nonexistent replacement upload.
       allow delete: if request.auth != null && request.auth.uid == uid;
