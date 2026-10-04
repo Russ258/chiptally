@@ -46,12 +46,17 @@ export default function AwardPotModal({
   const [reviewing, setReviewing] = useState(false);
   const [layerSelections, setLayerSelections] = useState([]);
   useEffect(() => {
+    // Always reset on open *and* close: this component renders even while hidden, so leaving `reviewing` true
+    // after a confirmed award made the next hand's blind layers render the review step with no winners picked,
+    // and splitPot threw during render (white-screening the table on "Deal Next Hand").
+    setReviewing(false);
     if (visible) {
-      setReviewing(false);
       setLayerSelections(sidePots.map(layer => ({
         selectedIds: layer.eligibleSeatIndices.length === 1 ? players.filter(p => layer.eligibleSeatIndices.includes(p.seatIndex)).map(p => p.id) : [],
         remainderSeat: null
       })));
+    } else {
+      setLayerSelections([]);
     }
     // sidePots is derived fresh from `players` every render; only re-seed selections when the modal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,7 +98,7 @@ export default function AwardPotModal({
         const sel = layerSelections[i];
         const winners = players.filter(p => sel?.selectedIds.includes(p.id));
         const seats = winners.map(p => p.seatIndex);
-        const payouts = splitPot(layer.amount, seats, dealerSeatIndex, seatCount, sel?.remainderSeat ?? getDefaultRemainderSeat(dealerSeatIndex, seats, seatCount));
+        const payouts = seats.length > 0 ? splitPot(layer.amount, seats, dealerSeatIndex, seatCount, sel?.remainderSeat ?? getDefaultRemainderSeat(dealerSeatIndex, seats, seatCount)) : {};
         return <View key={i} style={{
           padding: 16,
           borderRadius: 16,

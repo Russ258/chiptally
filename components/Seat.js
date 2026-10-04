@@ -9,7 +9,7 @@ export default function Seat({player,isDealer,isSB,isBB,isTurn,isMe,isChipLeader
   const { theme } = useTheme();
   if (!player) return null;
   const controls = onPress || onLongPress;
-  const status = !player.isActive?'Out':!inHand?'Ready':player.isFolded?'Folded':player.isAllIn?'All-in':isTurn?(isMe?'Your turn':'To act'):'';
+  const status = !player.isActive||(!inHand&&player.stack<=0)?'Out':!inHand?'Ready':player.isFolded?'Folded':player.isAllIn?'All-in':isTurn?(isMe?'Your turn':'To act'):'';
   const badges=[isDealer?'D':null,isSB?'SB':null,isBB?'BB':null].filter(Boolean);
   return <Pressable disabled={!controls} onPress={onPress||onLongPress} onLongPress={onLongPress}
     accessibilityRole={controls?'button':undefined}
