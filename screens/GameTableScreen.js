@@ -353,7 +353,6 @@ export default function GameTableScreen({
       setRebuyModalVisible(false);
       setRebuyAmount('');
       setRebuyTargetId(null);
-      if (!isHost) alert('Requested', 'Waiting for the host to approve your rebuy.');
     });
   };
   const handleApproveRebuy = requestId => runAction(() => approveRebuy(gameCode, requestId));
@@ -462,6 +461,12 @@ export default function GameTableScreen({
         color: theme.red,
         textAlign: 'center'
       }}>Rebuy requests could not load. Tap to retry.</Text></TouchableOpacity>}
+      {!isHost && !!myPendingRebuyRequest && <View style={[styles.breakBanner, {
+      backgroundColor: theme.surfaceAlt
+    }]} accessibilityLiveRegion="polite"><Text style={[styles.breakBannerText, {
+        color: theme.badgeBB,
+        fontFamily: displayFont
+      }]}>Rebuy of {myPendingRebuyRequest.amount} sent. Waiting for the host to approve.</Text></View>}
       {onBreak && <View style={[styles.breakBanner, {
       backgroundColor: theme.surfaceAlt
     }]}>
