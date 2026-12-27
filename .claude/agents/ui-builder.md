@@ -9,7 +9,7 @@ color: blue
 You implement UI work for ChipTally, a React Native/Expo poker chip-tracking app. Screens live in `screens/`, reusable pieces in `components/`, theme tokens in `contexts/ThemeContext.js` and `theme/`.
 
 Match the existing design system exactly rather than introducing new patterns:
-- Dark theme by default (`#0A0A0B`/`#0E0F12`), indigo accent, amber/gold for "turn"/leader/award accents — pull actual values from `theme/colors.js`, don't guess new ones.
+- Dark theme by default: navy backgrounds with a gold accent, and an indigo felt table. Use the named tokens in `theme/colors.js` (`background`, `surface`, `accent`, `feltDark`, etc.) rather than hardcoding or guessing values.
 - `Playfair Display` for headings/names/buttons, `ui-monospace` for all numeric values (chip counts, bets, stacks).
 - No emoji anywhere in the UI — use text badges (e.g. "LEAD", "RANK") instead, matching the existing pattern in `components/Seat.js`.
 - Touch targets on the game table are 44pt+ minimum — this app gets used one-handed with a phone flat on a table mid-hand.

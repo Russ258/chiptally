@@ -23,15 +23,17 @@ A React Native/Expo + Firebase app for tracking a live, in-person poker game pla
 Two environment-specific bugs were patched directly in generated/vendor files, not in the repo, so they won't show up in `git status` and will resurface on a clean clone or after deleting `node_modules`/`ios/`:
 
 1. **CocoaPods needs a UTF-8 locale.** This machine's shell defaults to `LANG=C`, which crashes CocoaPods' Ruby with `Encoding::CompatibilityError`. Fix: `export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8` before any `pod install` / `expo run:ios`.
-2. **The project path has a space in it** (`Claude Code`), which breaks `bash -c "$PATH"`-style script phases in two Expo podspecs (`expo-constants`, `expo-updates`) and in React Native's own generated "Bundle React Native code and images" build phase — they double-parse the path and it word-splits on the space. If `expo run:ios` fails with `No such file or directory: /Users/240553/Desktop/Claude`, that's this bug — the fix is quoting the interpolated path at each call site (already done once; will need reapplying if `ios/` gets regenerated from scratch).
+2. **Keep spaces out of the project path.** The project lives at `~/Projects/apps/chiptally`. A space anywhere in the path breaks script phases in two Expo podspecs (`expo-constants`, `expo-updates`) and in React Native's generated "Bundle React Native code and images" build phase, which word-split on it. If `expo run:ios` fails with `No such file or directory` and a path cut off at a space, that's this bug: build from a path without spaces, or use `npm run ios`, which builds in a space-free temporary copy.
 
-## Pending/approved-but-not-yet-built
+## Table design
 
-- **"Midnight room" table redesign** — a felt-table background (real depth via gradient/rail bevel instead of a flat oval outline) in an indigo/gunmetal palette was designed and approved via mockup, but not yet implemented in the real code.
+- **"Midnight room" table** — `components/TableSurface.js` draws the felt-table background (gradient felt, bevelled rail) in an indigo/gunmetal palette, and `components/TableBoard.js` places the seats on it. Its colors are the `felt*`, `rail*`, and `table*` tokens in `theme/colors.js`.
 
 ## Trust model
 
-Any seated player can run game-state transactions client-side — no server-authoritative backend, `firestore.rules` allows any member to write most game fields (not just the host). This is deliberate: it's built for friends/family who already trust each other with real chips, not strangers. Don't "fix" this into a server-authoritative model unless explicitly asked.
+Live gameplay is client-side: any seated player can run game-state transactions, and `firestore.rules` allows any member to write most game fields (not just the host) until the session is complete. This is deliberate: it's built for friends/family who already trust each other with real chips, not strangers. Don't "fix" gameplay into a server-authoritative model unless explicitly asked.
+
+What happens around the game is server-side, in `functions/` (`launchService.cjs`): final session results, settlement payment status, invitations, leaving groups, push devices, and account deletion. The rules block clients from writing `games/{gameCode}/payments`, so change payment status through the `markSettlementPayment` function. Only the host can complete a session, and only between hands with an empty pot.
 
 ## Subagents
 
