@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { suggestedPayments, paymentKey } = require('./settlement.cjs');
 
 // Rejects incomplete or unbalanced sessions before publishing any final results.
 function finalBalances(game, players) {
@@ -12,23 +13,6 @@ function finalBalances(game, players) {
   if (!Number.isSafeInteger(buyIns) || !Number.isSafeInteger(stacks) || buyIns !== stacks) throw new Error('Final chips do not balance.');
   return rows;
 }
-
-// Generates stable suggested transfers independently of Firestore snapshot ordering.
-function suggestedPayments(rows) {
-  const debtors = rows.filter(p => p.net < 0).sort((a,b) => a.net - b.net || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(p => ({ id:p.id, remaining:-p.net }));
-  const creditors = rows.filter(p => p.net > 0).sort((a,b) => b.net - a.net || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map(p => ({ id:p.id, remaining:p.net }));
-  const payments = []; let d=0,c=0;
-  while (d < debtors.length && c < creditors.length) {
-    const amount=Math.min(debtors[d].remaining,creditors[c].remaining);
-    payments.push({ from:debtors[d].id,to:creditors[c].id,amount });
-    debtors[d].remaining-=amount; creditors[c].remaining-=amount;
-    if (!debtors[d].remaining) d++; if (!creditors[c].remaining) c++;
-  }
-  return payments;
-}
-
-// Identifies a transfer without relying on its position in a list.
-function paymentKey(payment) { return `${encodeURIComponent(payment.from)}~${encodeURIComponent(payment.to)}`; }
 
 // Reserves one invitation per sender, recipient and target so repeated taps cannot duplicate it.
 function invitationKey(kind,targetId,senderUid,recipientUid) { return createHash('sha256').update(JSON.stringify([kind,targetId,senderUid,recipientUid])).digest('hex'); }

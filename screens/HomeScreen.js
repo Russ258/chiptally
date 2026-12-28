@@ -3,6 +3,7 @@ import { View, Text, Pressable, Switch, StyleSheet } from 'react-native';
 import { serverTimestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
+import { parseCashRate } from '../lib/settlement';
 import { useAuth } from '../contexts/AuthContext';
 import { saveProfile } from '../lib/profile';
 import { useTheme } from '../contexts/ThemeContext';
@@ -37,12 +38,15 @@ export default function HomeScreen({
   const open = sessions.filter(s => s.status !== 'complete');
   const [mode, setMode] = useState('idle');
   const [group,setGroup]=useState(null);
-  useEffect(()=>{if(route.params?.groupId){setGroup({id:route.params.groupId,name:route.params.groupName});setMode('create');navigation.setParams({groupId:undefined,groupName:undefined});}},[route.params?.groupId,route.params?.groupName,navigation]);
+  useEffect(()=>{if(route.params?.groupId){setCashEnabled(false);setGroup({id:route.params.groupId,name:route.params.groupName});setMode('create');navigation.setParams({groupId:undefined,groupName:undefined});}},[route.params?.groupId,route.params?.groupName,navigation]);
   const [hostName, setHostName] = useState(user.displayName || '');
   const [seatCount, setSeatCount] = useState(DEFAULT_SEAT_COUNT);
   const [smallBlind, setSmallBlind] = useState(String(DEFAULT_SMALL_BLIND));
   const [bigBlind, setBigBlind] = useState(String(DEFAULT_BIG_BLIND));
   const [buyIn, setBuyIn] = useState(String(DEFAULT_BUY_IN));
+  const [cashEnabled, setCashEnabled] = useState(false);
+  const [cashAmount, setCashAmount] = useState('20');
+  const [symbol, setSymbol] = useState('$');
   const [straddleEnabled, setStraddleEnabled] = useState(false);
   const [straddleAmount, setStraddleAmount] = useState(String(DEFAULT_BIG_BLIND * DEFAULT_STRADDLE_MULTIPLIER));
   const [chipDenoms, setChipDenoms] = useState(DEFAULT_CHIP_DENOM_MULTIPLIERS.map(m => m * DEFAULT_BIG_BLIND).join(', '));
@@ -66,6 +70,9 @@ export default function HomeScreen({
     setStraddleEnabled(lastSetup.straddleEnabled);
     setStraddleAmount(lastSetup.straddleAmount);
     setChipDenoms(lastSetup.chipDenoms);
+    setCashEnabled(!!lastSetup.cashEnabled);
+    setCashAmount(lastSetup.cashAmount || '20');
+    setSymbol(lastSetup.symbol || '$');
   };
   // Keeps a new player's chosen name on their profile without overwriting an existing name.
   const adoptNameIfUnset = async name => {
@@ -86,8 +93,9 @@ export default function HomeScreen({
       });
       return;
     }
-    let sb, bb, buyInAmt, straddleAmt, chipDenominations;
+    let cashRate, sb, bb, buyInAmt, straddleAmt, chipDenominations;
     try {
+      if (cashEnabled) cashRate = parseCashRate(cashAmount, symbol);
       sb = parseChipAmount(smallBlind, {
         label: 'Small blind'
       });
@@ -122,6 +130,7 @@ export default function HomeScreen({
         smallBlind: sb,
         bigBlind: bb,
         defaultBuyIn: buyInAmt,
+        ...(cashRate && { cashRate }),
         straddleEnabled,
         straddleAmount: straddleEnabled ? straddleAmt : 0,
         chipDenominations: chipDenominations.sort((a, b) => a - b),
@@ -142,24 +151,11 @@ export default function HomeScreen({
       }));
       await adoptNameIfUnset(hostName.trim());
       rememberSession(user.uid, code);
-      setLastSetup({
-        seatCount,
-        smallBlind,
-        bigBlind,
-        buyIn,
-        straddleEnabled,
-        straddleAmount,
-        chipDenoms
-      });
-      AsyncStorage.setItem('chiptally:lastSetup', JSON.stringify({
-        seatCount,
-        smallBlind,
-        bigBlind,
-        buyIn,
-        straddleEnabled,
-        straddleAmount,
-        chipDenoms
-      })).catch(() => {});
+      const setup = { seatCount, smallBlind, bigBlind, buyIn, straddleEnabled, straddleAmount,
+        chipDenoms, cashEnabled, cashAmount, symbol };
+      setLastSetup(setup);
+      AsyncStorage.setItem('chiptally:lastSetup', JSON.stringify(setup)).catch(() => {});
+      setCashEnabled(false);
       navigation.navigate('Lobby', {
         gameCode: code,
         wantsSeat: hostingMode === 'playing'
@@ -209,15 +205,24 @@ export default function HomeScreen({
       }} numeric label="Small blind" value={smallBlind} onChangeText={setSmallBlind} keyboardType="number-pad" /><Field style={{
         flex: 1
       }} numeric label="Big blind" value={bigBlind} onChangeText={setBigBlind} keyboardType="number-pad" /></View>
+    <View style={styles.settingRow}>
+      <Text style={{ color: theme.text, fontFamily: displayFont, fontSize: 17 }}>Settle in cash</Text>
+      <Switch hitSlop={8} accessibilityLabel="Settle in cash" value={cashEnabled} onValueChange={setCashEnabled} trackColor={{ true: theme.accent }} />
+    </View>
+    {cashEnabled && <>
+      <Segments options={['$', '€', '£'].map(sign => [sign, sign])} value={symbol} onChange={setSymbol} />
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+        {['10', '20', '50'].map(amount => <Button key={amount} style={{ flex: 1 }}
+          label={symbol + amount} variant={cashAmount === amount ? 'primary' : 'secondary'}
+          onPress={() => setCashAmount(amount)} />)}
+      </View>
+      <Field numeric label={`Cash per 1,000 chips (${symbol})`} keyboardType="decimal-pad"
+        value={cashAmount} onChangeText={setCashAmount} hint="Fixed for this table. Play stays in chips. Only final payments use cash." />
+    </>}
     <Button variant="secondary" label={advanced ? 'Hide advanced settings' : 'Advanced settings'} onPress={() => setAdvanced(!advanced)} />
     {advanced && <View style={{
       marginTop: 20
-    }}><Field numeric label="Chip denominations" value={chipDenoms} onChangeText={setChipDenoms} hint="Whole units, separated by commas. Used for quick raises." /><View style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 18
-      }}><Text style={{
+    }}><Field numeric label="Chip denominations" value={chipDenoms} onChangeText={setChipDenoms} hint="Whole chips, separated by commas. Used for quick raises." /><View style={styles.settingRow}><Text style={{
           color: theme.text
         }}>Allow UTG straddle</Text><Switch accessibilityLabel="Allow UTG straddle" value={straddleEnabled} onValueChange={setStraddleEnabled} trackColor={{
           true: theme.accent
@@ -237,7 +242,7 @@ export default function HomeScreen({
         lineHeight: 23,
         marginTop: 10
       }}>Good company. Every chip counted.</Text></View>
-    <Button label="Create game" onPress={() => {setGroup(null);setMode('create');}} style={{
+    <Button label="Create game" onPress={() => {setGroup(null);setCashEnabled(false);setMode('create');}} style={{
       marginBottom: 12
     }} /><Button variant="secondary" label="Join game · free" onPress={() => navigation.navigate('Join')} />
     <View style={[styles.resume, {
@@ -287,6 +292,7 @@ export default function HomeScreen({
   </PhonePage>;
 }
 const styles = StyleSheet.create({
+  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12 },
   brand: {
     alignItems: 'center',
     paddingTop: 8,

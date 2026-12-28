@@ -1,12 +1,14 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useTheme } from './ThemeContext';
-import { displayFont } from '../theme/fonts';
+import { useReducedMotion } from '../hooks/useReducedMotion';
+import { displayFont, monoFont } from '../theme/fonts';
 const DialogContext = createContext(null);
 
 // Provides queued, accessible confirmation and error dialogs that work on native devices and browsers.
 export function DialogProvider({ children }) {
   const { theme } = useTheme();
+  const reduced = useReducedMotion();
   const [queue, setQueue] = useState([]);
   const alert = useCallback((title, message, buttons = [{ text: 'OK' }]) => {
     setQueue((current) => [...current, { title, message, buttons }]);
@@ -20,12 +22,13 @@ export function DialogProvider({ children }) {
   return (
     <DialogContext.Provider value={{ alert }}>
       {children}
-      <Modal visible={!!dialog} transparent animationType="fade" supportedOrientations={['portrait', 'landscape']}
+      <Modal visible={!!dialog} transparent animationType={reduced ? 'none' : 'fade'} supportedOrientations={['portrait', 'landscape']}
         onRequestClose={() => choose(dialog?.buttons.find((button) => button.style === 'cancel'))}>
         <View style={[styles.overlay, { backgroundColor: theme.dialogOverlay }]}>
           <View style={[styles.dialog, { backgroundColor: theme.surface }]} accessibilityViewIsModal>
             <Text accessibilityRole="header" style={[styles.title, { color: theme.text, fontFamily: displayFont }]}>{dialog?.title}</Text>
-            {!!dialog?.message && <Text style={[styles.message, { color: theme.textSecondary }]}>{dialog.message}</Text>}
+            {!!dialog?.message && <Text style={[styles.message, { color: theme.textSecondary }]}>{typeof dialog.message === 'string' ? dialog.message.split(/(\d+)/).map((part, index) =>
+              index % 2 ? <Text key={index} style={{ fontFamily: monoFont }}>{part}</Text> : part) : dialog.message}</Text>}
             <View style={styles.buttons}>
               {dialog?.buttons.map((button, index) => (
                 <TouchableOpacity key={index} accessibilityRole="button" accessibilityLabel={button.text}

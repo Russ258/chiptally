@@ -4,7 +4,6 @@ import { NavigationContainer,createNavigationContainerRef } from '@react-navigat
 import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
 import { PlayfairDisplay_700Bold } from '@expo-google-fonts/playfair-display/700Bold';
-import { PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display/400Regular';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import AppNavigator from './navigation/AppNavigator';
@@ -167,8 +166,7 @@ function Main() {
 }
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
-    PlayfairDisplay_700Bold,
-    PlayfairDisplay_400Regular
+    PlayfairDisplay_700Bold
   });
   if (!fontsLoaded && !fontError) {
     return <View style={{

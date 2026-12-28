@@ -11,13 +11,13 @@ export default function Button({ label, onPress, variant = 'primary', disabled =
   return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint={hint}
     accessibilityState={{ disabled: disabled || busy, busy }} disabled={disabled || busy} onPress={onPress}
     style={({ pressed }) => [styles.button, { backgroundColor: primary ? theme.accent : theme.surfaceAlt,
-      borderColor: primary ? theme.accent : theme.border, opacity: disabled || busy ? 0.48 : pressed ? 0.85 : 1, transform: [{scale: pressed ? 0.985 : 1}] }, style]}>
+      borderColor: primary ? theme.accent : theme.border, opacity: disabled || busy ? 0.48 : pressed ? 0.85 : 1 }, style]}>
     {busy && <ActivityIndicator size="small" color={color} />}
     <Text style={[styles.label, { color, fontFamily: displayFont }]}>{label.split(/(\$[−+-]?\d+|\d+)/).map((part,index) => /^\$?[−+-]?\d+$/.test(part) ? <Text key={index} style={{fontFamily:monoFont}}>{part}</Text> : part)}</Text>
   </Pressable>;
 }
 const styles = StyleSheet.create({
-  button: { minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12, borderWidth: 1,
+  button: { minWidth: 44, minHeight: 52, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12, borderWidth: 1,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   label: { fontSize: 15, textAlign: 'center', flexShrink: 1 },
 });

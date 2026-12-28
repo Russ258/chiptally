@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, Image, ScrollView, KeyboardAvoidingView, Platform, StyleSheet, Clipboard } from 'react-native';
+import { View, Text, TextInput, Pressable, Image, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import { avatarColorFor } from '../lib/avatarColor';
@@ -46,6 +47,7 @@ export function PageHeading({
     gap: 8
   }}>{eyebrow && <Text style={{
       color: theme.accent,
+      fontFamily: monoFont,
       fontSize: 12,
       letterSpacing: 1
     }}>{eyebrow}</Text>}<Text accessibilityRole="header" style={{
@@ -185,12 +187,13 @@ export function CopyCode({
   const [copied, setCopied] = useState(false),
     [error, setError] = useState(false);
   // Writes the supplied code without reading or replacing any other app data.
-  const copy = () => {
+  const copy = async () => {
     try {
-      Clipboard.setString(code);
-      setCopied(true);
-      setError(false);
+      const success = await Clipboard.setStringAsync(code);
+      setCopied(success);
+      setError(!success);
     } catch (_) {
+      setCopied(false);
       setError(true);
     }
   };

@@ -3,6 +3,7 @@ import { View, Text, Pressable, TextInput, StyleSheet, useWindowDimensions } fro
 import Slider from '@react-native-community/slider';
 import { useTheme } from '../contexts/ThemeContext';
 import { monoFont, displayFont } from '../theme/fonts';
+import { raisePresets } from '../lib/tableActions';
 import { parseChipAmount } from '../lib/amounts';
 import Sheet from './Sheet';
 import Button from './Button';
@@ -19,18 +20,18 @@ function ActionButton({ title, detail, onPress, disabled, primary, danger, compa
 }
 
 // Keeps betting controls visible and opens a separate raise builder with an explicit total and contribution preview.
-export default function ActionBar({ toCall,canCheck,myStack,myStreetBet,minRaiseTotal,maxRaiseTotal,chipDenominations,
+export default function ActionBar({ pot,toCall,canCheck,myStack,myStreetBet,minRaiseTotal,maxRaiseTotal,chipDenominations,
   canStraddle,straddleAmount,busy,raiseAllowed=true,allInAllowed=true,onFold,onCheck,onCall,onRaise,onAllIn,onStraddle,actorName }) {
   const { theme } = useTheme();
   const { width,height } = useWindowDimensions();
-  const landscape = width > height;
+  const landscape = width > height && width >= 560;
   const [raiseOpen,setRaiseOpen] = useState(false);
   const [raiseValue,setRaiseValue] = useState(String(minRaiseTotal));
   const [error,setError] = useState(null);
   const step = chipDenominations?.[0] || 1;
   const canRaise = raiseAllowed && maxRaiseTotal > minRaiseTotal;
   const target = Number(raiseValue);
-  const valid = Number.isSafeInteger(target) && target >= minRaiseTotal && target <= maxRaiseTotal;
+  const valid = canRaise && /^\d+$/.test(raiseValue.trim()) && Number.isSafeInteger(target) && target >= minRaiseTotal && target <= maxRaiseTotal;
   const match = myStreetBet + toCall;
   // Resets the amount and error when the player opens a new raise decision.
   const openRaise = () => { setRaiseValue(String(minRaiseTotal)); setError(null); setRaiseOpen(true); };
@@ -41,22 +42,31 @@ export default function ActionBar({ toCall,canCheck,myStack,myStreetBet,minRaise
     try {
       const amount = parseChipAmount(raiseValue,{label:'Raise total'});
       if (amount < minRaiseTotal || amount > maxRaiseTotal) throw new Error(`Choose a total from ${minRaiseTotal} to ${maxRaiseTotal}.`);
-      setRaiseOpen(false); onRaise(amount);
+      setRaiseOpen(false);
+      if (amount === maxRaiseTotal) onAllIn();
+      else onRaise(amount);
     } catch (cause) { setError(cause.message); }
   };
   return <>
-    <View style={[styles.bar,landscape&&styles.landscapeBar,{backgroundColor:theme.surface,borderTopColor:theme.border}]}>
+    <View style={[styles.bar,landscape&&styles.landscapeBar,{backgroundColor:theme.surface}]}>
       <View style={[styles.context,landscape&&styles.landscapeContext]}><Text accessibilityLiveRegion="polite" style={{color:theme.text,fontFamily:displayFont,fontSize:16}}>{actorName?`Playing for ${actorName}`:'Your turn'}</Text><Text style={{color:theme.textSecondary,fontFamily:monoFont,fontSize:12}}>{canCheck?'Check available':`${Math.min(toCall,myStack)} to call`}</Text></View>
-      <View style={[styles.actions,landscape&&{flex:1},width<480 && styles.compact]}>
+      <View style={[styles.actions,landscape&&{flex:1}]}>
         <ActionButton compact={width<480} title="Fold" detail={landscape?null:"Leave this hand"} danger disabled={busy} onPress={onFold} />
         <ActionButton compact={width<480} primary title={canCheck?'Check':'Call'} detail={canCheck?(landscape?null:'No chips needed'):`${Math.min(toCall,myStack)}${toCall>=myStack?' · all-in':''}`} disabled={busy} onPress={canCheck?onCheck:onCall} />
         <ActionButton compact={width<480} title="Raise" detail={canRaise?`To ${minRaiseTotal}+`:raiseAllowed?'All-in only':'Not reopened'} disabled={busy||!canRaise} onPress={openRaise} />
         <ActionButton compact={width<480} title="All-in" detail={`${myStack}`} disabled={busy||!allInAllowed} onPress={onAllIn} />
+        {canStraddle && <ActionButton compact={width<480} title="Straddle" detail={String(straddleAmount)}
+          disabled={busy} onPress={onStraddle} />}
       </View>
       {!raiseAllowed && !landscape && <Text style={{color:theme.textSecondary,fontSize:12,marginTop:8}}>The short all-in has not reopened your raise. You can call or fold.</Text>}
-      {canStraddle && <Button variant="secondary" label={`Post straddle · ${straddleAmount}`} disabled={busy} onPress={onStraddle} style={{marginTop:landscape?0:8,...(landscape?{flexBasis:'100%'}:{})}} />}
     </View>
-    <Sheet visible={raiseOpen} title="Build your raise" onClose={() => setRaiseOpen(false)} footer={<Button label={valid?`Raise to ${target}`:'Confirm raise'} disabled={busy || !valid} onPress={confirm} />}>
+    {raiseOpen && <Sheet visible title="Build your raise" onClose={() => setRaiseOpen(false)} footer={<Button label={valid ? target === maxRaiseTotal ? `All-in to ${target}` : `Raise to ${target}` : 'Confirm raise'} disabled={busy || !valid} onPress={confirm} />}>
+      <View style={styles.chips}>
+        {raisePresets(pot, toCall, myStreetBet, minRaiseTotal, maxRaiseTotal).map(([label, value]) =>
+          <Button key={label} label={label} variant="secondary" style={styles.preset}
+            hint={`Raise to ${value} chips`} disabled={busy}
+            onPress={() => { setRaiseValue(String(value)); setError(null); }} />)}
+      </View>
       <Text style={{color:theme.textSecondary}}>Raise to this total</Text>
       <TextInput accessibilityLabel="Raise total" keyboardType="number-pad" value={raiseValue} onChangeText={(text) => {setRaiseValue(text);setError(null);}}
         style={[styles.amountInput,{color:theme.text,borderColor:error?theme.red:theme.border,backgroundColor:theme.inputBg,fontFamily:monoFont}]} />
@@ -65,12 +75,13 @@ export default function ActionBar({ toCall,canCheck,myStack,myStreetBet,minRaise
       <View style={styles.sliderRow}><Button label="−" variant="secondary" hint={`Decrease by ${step} chips`} onPress={() => nudge(-step)} disabled={busy || (valid && target<=minRaiseTotal)} /><Slider accessibilityLabel="Raise total slider" style={{flex:1,height:48}} minimumValue={minRaiseTotal} maximumValue={maxRaiseTotal} step={1} value={valid?target:minRaiseTotal} onValueChange={(value) => {setRaiseValue(String(Math.round(value)));setError(null);}} minimumTrackTintColor={theme.accent} maximumTrackTintColor={theme.border} thumbTintColor={theme.accent} /><Button label="+" variant="secondary" hint={`Increase by ${step} chips`} onPress={() => nudge(step)} disabled={busy || (valid && target>=maxRaiseTotal)} /></View>
       <View style={styles.chips}>{(chipDenominations||[]).map((amount) => <Button key={amount} variant="secondary" style={{flexGrow:1}} label={`+${amount}`} onPress={() => nudge(amount)} disabled={busy || (valid && target>=maxRaiseTotal)} />)}</View>
       {!!error && <Text accessibilityRole="alert" style={{color:theme.red}}>{error}</Text>}
-    </Sheet>
+    </Sheet>}
   </>;
 }
 const styles=StyleSheet.create({
-  bar:{paddingHorizontal:16,paddingVertical:12,borderTopWidth:1},context:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:10,gap:12},
-  landscapeBar:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,paddingHorizontal:12,paddingVertical:7},landscapeContext:{flexDirection:'column',alignItems:'flex-start',justifyContent:'center',width:140,marginBottom:0,gap:3},
-  actions:{flexDirection:'row',gap:10},compact:{flexWrap:'wrap'},action:{flex:1,minWidth:82,minHeight:52,borderRadius:12,borderWidth:1,alignItems:'center',justifyContent:'center',padding:8},
+  bar:{paddingHorizontal:16,paddingVertical:10},context:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginBottom:10,gap:12},
+  landscapeBar:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,paddingHorizontal:12,paddingVertical:7},landscapeContext:{flexDirection:'column',alignItems:'flex-start',justifyContent:'center',width:112,marginBottom:0,gap:3},
+  actions:{flexDirection:'row',gap:7,flexWrap:'wrap'},action:{flex:1,minWidth:78,minHeight:52,borderRadius:12,borderWidth:1,alignItems:'center',justifyContent:'center',padding:8},
+  preset: { flexGrow: 1, minHeight: 44, paddingHorizontal: 8, paddingVertical: 8 },
   amountInput:{minHeight:64,borderWidth:1,borderRadius:12,paddingHorizontal:16,fontSize:30},preview:{padding:16,borderRadius:12,gap:8},sliderRow:{flexDirection:'row',alignItems:'center',gap:10},chips:{flexDirection:'row',flexWrap:'wrap',gap:8},
 });

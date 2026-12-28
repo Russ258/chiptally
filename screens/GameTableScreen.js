@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Platform, useWind
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
+import { activateKeepAwakeAsync, deactivateKeepAwake, isAvailableAsync } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
@@ -10,6 +11,7 @@ import { db } from '../firebase';
 import { useLiveGame } from '../hooks/useLiveGame';
 import { useSessionLink } from '../hooks/useSessionLink';
 import LoadState from '../components/LoadState';
+import { actionGuard, seatSummary } from '../lib/tableActions';
 import { parseChipAmount } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
@@ -58,6 +60,7 @@ export default function GameTableScreen({
   const {
     game,
     players,
+    gameConfirmed,
     error: loadError,
     retry: retryLoad
   } = useLiveGame(gameCode);
@@ -67,8 +70,6 @@ export default function GameTableScreen({
   const awardStateRef = useRef(null);
   const [rebuyModalVisible, setRebuyModalVisible] = useState(false);
   const [rebuyAmount, setRebuyAmount] = useState('');
-  // Null means "rebuying myself" (the header Rebuy link); set to a guest player's id when the host long-presses
-  // their seat, since a no-phone guest has no self-service Rebuy link of their own to tap.
   const [rebuyTargetId, setRebuyTargetId] = useState(null);
   const [rebuyRequests, setRebuyRequests] = useState([]);
   const [rebuyRequestsModalVisible, setRebuyRequestsModalVisible] = useState(false);
@@ -85,7 +86,27 @@ export default function GameTableScreen({
     width: 0,
     height: 0
   });
+  const measureTable = useCallback(({ nativeEvent: { layout: { width, height } } }) => {
+    setBodySize(prev => prev.width === width && prev.height === height ? prev : { width, height });
+  }, []);
   const [tableOrientation, setTableOrientation] = useState('landscape');
+
+  const [reconnecting, setReconnecting] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setReconnecting(false);
+    if (gameConfirmed) return;
+    const timer = setTimeout(() => setReconnecting(true), 2000);
+    return () => clearTimeout(timer);
+  }, [gameCode, gameConfirmed]));
+
+  const playing = game?.status === 'active' && !game.onBreak && !loadError;
+  useFocusEffect(useCallback(() => {
+    if (!playing) return;
+    const tag = `table-${gameCode}-${Date.now()}`;
+    const lock = isAvailableAsync().then(available => available && activateKeepAwakeAsync(tag));
+    lock.catch(() => {}); // Browsers can deny wake locks even when supported.
+    return () => { lock.then(result => result !== false && deactivateKeepAwake(tag)).catch(() => {}); };
+  }, [playing, gameCode]));
 
   // Clears stale form errors when a different table sheet opens or closes.
   useEffect(() => {
@@ -198,14 +219,14 @@ export default function GameTableScreen({
   // True poker min-raise: the current bet plus the size of the biggest raise so far this street (or the big
   // blind, for an opening bet) — not just "double the bet", which undercounts once a street's seen a real raise.
   const minRaiseTotal = actingPlayer ? computeMinRaiseTotal(game.currentBetToMatch, game.lastRaiseSize, game.bigBlind, maxRaiseTotal) : 0;
-  const iCanStraddle = !!actingPlayer && canStraddle(game, actingPlayer.seatIndex);
+  const iCanStraddle = raiseAllowed && canStraddle(game, actingPlayer.seatIndex)
+    && game.straddleAmount > game.currentBetToMatch && game.straddleAmount <= maxRaiseTotal;
   // Games created before chip denominations existed won't have this field — fall back to multiples of the big
   // blind so old games still get a sensible set of quick-raise buttons instead of crashing on an undefined array.
   const chipDenominations = game.chipDenominations || DEFAULT_CHIP_DENOM_MULTIPLIERS.map(m => m * game.bigBlind);
   const pendingRebuyRequests = rebuyRequests.filter(r => r.status === 'pending');
   const myPendingRebuyRequest = pendingRebuyRequests.find(r => r.uid === user.uid);
   // Mirrors the transaction-level no-add-ons-while-live guard: don't offer a Rebuy button that would only error.
-  // Busted, folded, or unseated players keep the link even mid-hand — their rebuy is legal immediately.
   const liveInCurrentHand = !!game?.currentStreet && !!me && me.seatIndex !== null && me.isActive && !me.isFolded;
 
   // Session-length ambiance stats — cheap to derive since createdAt/currentHandNumber are already subscribed
@@ -231,10 +252,11 @@ export default function GameTableScreen({
   const hostHasControls = isHost && (betweenHands || canAdvanceStreet || canAwardPot);
   let waitingMessage = null;
   if (!actingPlayer && !hostHasControls && game.status === 'active') {
-    if (turnPlayer) waitingMessage = `Waiting for ${turnPlayer.displayName}…`;else if (canAwardPot) waitingMessage = 'Showdown — waiting for the host to award the pot';else if (canAdvanceStreet) {
+    if (turnPlayer) waitingMessage = `Waiting for ${turnPlayer.displayName}…`;
+    else if (canAwardPot) waitingMessage = 'Showdown — waiting for the host to award the pot';
+    else if (canAdvanceStreet) {
       waitingMessage = noMoreBettingPossible ? 'All-in — waiting for the host to run out the board' : 'Betting complete — waiting for the host to deal the next street';
     } else if (betweenHands) {
-      // game.onBreak read directly: the `onBreak` const below this block hasn't been initialised yet.
       waitingMessage = game.onBreak ? 'On break — waiting for the host to resume' : 'Waiting for the host to deal the next hand';
     }
   }
@@ -244,7 +266,7 @@ export default function GameTableScreen({
   const canJoinSeat = !!me && me.seatIndex === null && betweenHands;
   const canLeave = !!me && me.seatIndex !== null && betweenHands && !isHost;
   const onBreak = !!game.onBreak;
-  const canUndo = isHost && !!game.undoSnapshot && game.undoSnapshot.forHandNumber === game.currentHandNumber;
+  const canUndo = isHost && !onBreak && !!game.undoSnapshot && game.undoSnapshot.forHandNumber === game.currentHandNumber;
 
   // Wraps a poker transaction call with a busy flag and a shared error so every host/player action fails the
   // same way. Returns whether the call succeeded — callers that chain follow-up UI (closing a modal, navigating
@@ -267,44 +289,35 @@ export default function GameTableScreen({
     }
   };
   const actingId = actingPlayer?.id;
-  // Fires immediately on tap (not awaited on the network round-trip) so the button press itself feels responsive —
-  // matches how native apps time haptics to the touch, not to a server confirmation that can lag on a bad connection.
-  const handleFold = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    runAction(() => submitAction(gameCode, user.uid, actingId, 'fold', null, seatedIds, expectedState));
+  // Confirmation callbacks retain the revision the player saw when tapping.
+  const play = (action, amount = null, impact = Haptics.ImpactFeedbackStyle.Light) => {
+    Haptics.impactAsync(impact);
+    return runAction(() => submitAction(gameCode, user.uid, actingId, action, amount, seatedIds, expectedState));
   };
-  const handleCheck = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    runAction(() => submitAction(gameCode, user.uid, actingId, 'check', null, seatedIds, expectedState));
+  const handleCheck = () => play('check');
+  const handleFold = () => {
+    if (!actionGuard('fold', toCall, actingPlayer.stack)) return play('fold');
+    alert('Check for free instead?', isGuestTurn ? `${actingPlayer.displayName} can stay in this hand for free.` : 'You can stay in this hand without adding chips.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Fold anyway', style: 'destructive', onPress: () => play('fold') },
+      { text: 'Check', onPress: handleCheck },
+    ]);
+  };
+  const confirmAllIn = (action, title, label) => {
+    const owner = isGuestTurn ? `${actingPlayer.displayName}’s` : 'your';
+    alert(title, `Add ${owner} remaining ${actingPlayer.stack} chips to the pot?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: label, style: 'destructive', onPress: () => play(action, null, Haptics.ImpactFeedbackStyle.Heavy) },
+    ]);
   };
   const handleCall = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    runAction(() => submitAction(gameCode, user.uid, actingId, 'call', null, seatedIds, expectedState));
+    if (actionGuard('call', toCall, actingPlayer.stack)) return confirmAllIn('call', 'Call all-in?', 'Call all-in');
+    return play('call', null, Haptics.ImpactFeedbackStyle.Medium);
   };
-  const handleRaise = amount => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    runAction(() => submitAction(gameCode, user.uid, actingId, 'raise', amount, seatedIds, expectedState));
-  };
-  // All-In is the one action that can't be walked back with a light tap (Undo covers it, but only until the next
-  // action lands), so it gets a confirm step everything else on the bar skips — the same destructive-confirm
-  // pattern already used for End Session and Leave Game.
-  const handleAllIn = () => {
-    alert(isGuestTurn ? `All-in for ${actingPlayer.displayName}?` : 'Go all-in?', `Add ${isGuestTurn ? actingPlayer.displayName + "'s" : 'your'} remaining ${actingPlayer.stack} to the pot?`, [{
-      text: 'Cancel',
-      style: 'cancel'
-    }, {
-      text: 'All-In',
-      style: 'destructive',
-      onPress: () => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-        runAction(() => submitAction(gameCode, user.uid, actingId, 'allin', null, seatedIds, expectedState));
-      }
-    }]);
-  };
-  const handleStraddle = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    runAction(() => submitAction(gameCode, user.uid, actingId, 'straddle', null, seatedIds, expectedState));
-  };
+  const handleAllIn = () => confirmAllIn('allin', isGuestTurn ? `All-in for ${actingPlayer.displayName}?` : 'Go all-in?', 'All-in');
+  const handleRaise = amount => play('raise', amount, Haptics.ImpactFeedbackStyle.Medium);
+  const handleStraddle = () => game.straddleAmount === maxRaiseTotal
+    ? confirmAllIn('straddle', 'Straddle all-in?', 'Straddle') : play('straddle');
   const handleNextStreet = () => runAction(() => advanceStreet(gameCode, seatedIds, expectedState));
   const handleDealNextHand = () => runAction(() => startHand(gameCode, seatedIds, expectedState));
   const handleAward = potAwards => runAction(async () => {
@@ -322,10 +335,8 @@ export default function GameTableScreen({
     }]);
   };
 
-  // Opens the rebuy modal targeting a specific guest — the host's only way to add chips for a no-phone player,
-  // who has no self-service Rebuy link of their own to tap.
   const openRebuyFor = player => {
-    setRebuyTargetId(player.id);
+    setRebuyTargetId(player?.id ?? null);
     setRebuyAmount(String(game.defaultBuyIn));
     setRebuyModalVisible(true);
   };
@@ -340,10 +351,6 @@ export default function GameTableScreen({
       });
     } catch (e) {
       setSheetError(e.message);
-      return;
-    }
-    if (!amt || amt <= 0) {
-      setSheetError('Enter a rebuy amount greater than 0.');
       return;
     }
     const targetId = rebuyTargetId || user.uid;
@@ -385,14 +392,6 @@ export default function GameTableScreen({
       alert('Pick a seat', 'Choose an empty seat to sit in.');
       return;
     }
-    if (amt <= 0 && !hasBankedStack) {
-      setSheetError('Enter a buy-in amount greater than 0.');
-      return;
-    }
-    if (amt < 0) {
-      alert('Invalid buy-in', 'Buy-in cannot be negative.');
-      return;
-    }
     if (occupantOf(joinSeatIndex)) {
       alert('Seat taken', 'Someone just took that seat, pick another.');
       setJoinSeatIndex(null);
@@ -405,7 +404,7 @@ export default function GameTableScreen({
     });
   };
   const handleLeaveGame = () => {
-    alert('Leave Game', "Leave this game? You can't act again until you rejoin.", [{
+    alert('Leave your seat?', `${seatSummary(me)}\n\nYour stack stays banked for settlement. Rejoin between hands to play again.`, [{
       text: 'Cancel',
       style: 'cancel'
     }, {
@@ -451,6 +450,9 @@ export default function GameTableScreen({
         </View>
       </View>
 
+      {reconnecting && !gameConfirmed && <View style={[styles.breakBanner, { backgroundColor: theme.accentSoft }]}>
+        <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>Reconnecting…</Text>
+      </View>}
       {!!requestError && <TouchableOpacity accessibilityRole="button" onPress={() => {
       setRequestError(null);
       setRequestAttempt(value => value + 1);
@@ -465,20 +467,8 @@ export default function GameTableScreen({
       backgroundColor: theme.surfaceAlt
     }]} accessibilityLiveRegion="polite"><Text style={[styles.breakBannerText, {
         color: theme.badgeBB,
-        fontFamily: displayFont
+        fontFamily: monoFont
       }]}>Rebuy of {myPendingRebuyRequest.amount} sent. Waiting for the host to approve.</Text></View>}
-      {onBreak && <View style={[styles.breakBanner, {
-      backgroundColor: theme.surfaceAlt
-    }]}>
-          <Text style={[styles.breakBannerText, {
-        color: theme.badgeBB,
-        fontFamily: displayFont,
-        fontWeight: 'normal'
-      }]}>
-            Game is on break
-          </Text>
-        </View>}
-
       {!!me && me.seatIndex == null && !betweenHands && <Text style={{
       color: theme.textSecondary,
       padding: 12,
@@ -507,20 +497,12 @@ export default function GameTableScreen({
           </TouchableOpacity>
         </View>}
 
-      <View style={styles.body} onLayout={e => setBodySize({
-      width: e.nativeEvent.layout.width,
-      height: e.nativeEvent.layout.height
-    })}>
+      <View style={styles.body} onLayout={measureTable}>
         {ringLayout ? <TableBoard game={game} players={seatedPlayers} width={bodySize.width} height={bodySize.height} userId={user.uid} chipLeaderId={chipLeaderId} onGuestPress={isHost ? setGuestMenuId : undefined} /> : <>
           <View style={[styles.compactPot, {
           borderColor: theme.border
         }]}>
-            <PotDisplay pot={game.pot} street={game.currentStreet} currentBetToMatch={game.currentStreet && game.currentTurnSeatIndex !== null ? game.currentBetToMatch : 0} compact table />
-            <Text style={{
-            color: theme.textSecondary,
-            marginTop: 6,
-            fontSize: 12
-          }}>Portrait view · switch orientation in the table menu</Text>
+            <PotDisplay pot={game.pot} street={game.currentStreet} currentBetToMatch={game.currentStreet && game.currentTurnSeatIndex !== null ? game.currentBetToMatch : 0} compact />
           </View>
           <ScrollView style={{
           flex: 1
@@ -529,7 +511,7 @@ export default function GameTableScreen({
             width: `${100 / columns}%`,
             padding: 8
           }}>
-              <Seat player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === p.seatIndex} isSB={game.sbSeatIndex === p.seatIndex} isBB={game.bbSeatIndex === p.seatIndex} isTurn={game.currentTurnSeatIndex === p.seatIndex} isMe={p.id === user.uid} isChipLeader={p.id === chipLeaderId} toCall={game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0} onPress={isHost && p.id.startsWith('guest_') ? () => setGuestMenuId(p.id) : undefined} />
+              <Seat player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === p.seatIndex} isSB={game.sbSeatIndex === p.seatIndex} isBB={game.bbSeatIndex === p.seatIndex} isTurn={game.currentTurnSeatIndex === p.seatIndex} isMe={p.id === user.uid} isChipLeader={p.id === chipLeaderId} toCall={game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0} onGuestPress={isHost ? setGuestMenuId : undefined} />
               {!!p.currentStreetBet && <Text style={{
               color: theme.textSecondary,
               fontFamily: monoFont,
@@ -541,83 +523,43 @@ export default function GameTableScreen({
         </>}
       </View>
 
-      <View style={{
-      height: viewportWidth > viewportHeight ? 84 : 218,
-      justifyContent: 'center',
-      backgroundColor: theme.surface,
-      borderTopWidth: 1,
-      borderColor: theme.border
-    }}><ScrollView contentContainerStyle={{
-        flexGrow: 1,
-        justifyContent: 'center'
-      }} keyboardShouldPersistTaps="handled">
-      {isHost && betweenHands && <View style={styles.hostRow}>
-          {!onBreak && <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, {
-            backgroundColor: theme.accent
-          }]} onPress={handleDealNextHand} disabled={busy}>
-              <Text style={[styles.hostBtnText, {
-              color: theme.accentText,
-              fontFamily: displayFont,
-              fontWeight: 'normal'
-            }]}>Deal Next Hand</Text>
-            </TouchableOpacity>}
-
+      <ScrollView style={[styles.dock, {
+        maxHeight: Math.max(80, viewportHeight * (ringLayout ? 0.34 : 0.43)),
+        backgroundColor: theme.surface, borderColor: theme.border,
+      }]} keyboardShouldPersistTaps="handled">
+        {betweenHands && <View style={styles.dockRow}>
+          {isHost && <Button label={onBreak ? 'Resume play' : 'Deal Next Hand'} style={styles.mainAction}
+            variant={me?.seatIndex != null && me.stack === 0 && !onBreak ? 'secondary' : 'primary'}
+            busy={busy} onPress={onBreak ? handleResumeGame : handleDealNextHand} />}
+          {!!waitingMessage && <Text style={[styles.waiting, { color: theme.textSecondary }]}>{waitingMessage}</Text>}
+          {me?.seatIndex != null && <Button label={myPendingRebuyRequest ? 'Rebuy pending' : 'Rebuy'}
+            variant={me.stack === 0 ? 'primary' : 'secondary'}
+            disabled={busy || !!myPendingRebuyRequest} onPress={() => openRebuyFor()} />}
         </View>}
-
-      {isHost && canAdvanceStreet && <View style={styles.hostCol}>
-          <View style={styles.hostRow}>
-            <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, {
-              backgroundColor: theme.accent
-            }]} onPress={handleNextStreet} disabled={busy}>
-              <Text style={[styles.hostBtnText, {
-                color: theme.accentText,
-                fontFamily: displayFont,
-                fontWeight: 'normal'
-              }]}>
-                {noMoreBettingPossible ? 'Run It Out' : 'Next Street'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          {noMoreBettingPossible && <Text style={[styles.hostHint, {
-            color: theme.textSecondary
-          }]}>
-              Everyone's all-in — this deals the rest of the board straight to showdown.
-            </Text>}
+        {isHost && canAdvanceStreet && <View style={styles.dockRow}>
+          <Button label={noMoreBettingPossible ? 'Run It Out' : 'Next Street'} busy={busy}
+            style={styles.mainAction} onPress={handleNextStreet} />
+          {noMoreBettingPossible && <Text style={[styles.waiting, { color: theme.textSecondary }]}>Deal through to showdown</Text>}
         </View>}
-
-      {isHost && canAwardPot && <View style={styles.hostRow}>
-          <TouchableOpacity accessibilityRole="button" style={[styles.hostBtn, {
-            backgroundColor: theme.accent
-          }]} onPress={() => {
-            awardStateRef.current = captureGameState(game);
+        {isHost && canAwardPot && <View style={styles.dockRow}>
+          <Button label="Award Pot" busy={busy} style={styles.mainAction} onPress={() => {
+            awardStateRef.current = expectedState;
             setAwardModalVisible(true);
-          }} disabled={busy}>
-            <Text style={[styles.hostBtnText, {
-              color: theme.accentText,
-              fontFamily: displayFont,
-              fontWeight: 'normal'
-            }]}>Award Pot</Text>
-          </TouchableOpacity>
+          }} />
         </View>}
-
-      {!!waitingMessage && <View style={[styles.waitingBar, {
-          borderTopColor: theme.border,
-          backgroundColor: theme.surface
-        }]}>
-          <Text style={[styles.waitingText, {
-            color: theme.textSecondary,
-            fontFamily: displayFont,
-            fontWeight: 'normal'
-          }]}>
-            {waitingMessage}
-          </Text>
+        {!betweenHands && !!waitingMessage && <View style={styles.dockRow}>
+          <Text style={[styles.waiting, { color: theme.textSecondary }]}>{waitingMessage}</Text>
         </View>}
-
-      {actingPlayer && <View>
-          <ActionBar key={`${game.currentHandNumber}:${game.currentStreet}:${actingId}:${game.stateVersion || 0}`} actorName={isGuestTurn ? actingPlayer.displayName : null} toCall={toCall} canCheck={canCheck} myStack={actingPlayer.stack} myStreetBet={actingPlayer.currentStreetBet} minRaiseTotal={minRaiseTotal} maxRaiseTotal={maxRaiseTotal} chipDenominations={chipDenominations} raiseAllowed={raiseAllowed} canStraddle={false} straddleAmount={game.straddleAmount} busy={busy} onFold={handleFold} onCheck={handleCheck} onCall={handleCall} onRaise={handleRaise} allInAllowed={raiseAllowed || maxRaiseTotal <= game.currentBetToMatch} onAllIn={handleAllIn} onStraddle={handleStraddle} />
-        </View>}
-
-      </ScrollView></View>
+        {actingPlayer && <ActionBar
+          key={JSON.stringify([game.currentHandNumber, game.currentStreet, actingId, game.currentBetToMatch])}
+          actorName={isGuestTurn ? actingPlayer.displayName : null} pot={game.pot} toCall={toCall} canCheck={canCheck}
+          myStack={actingPlayer.stack} myStreetBet={actingPlayer.currentStreetBet}
+          minRaiseTotal={minRaiseTotal} maxRaiseTotal={maxRaiseTotal} chipDenominations={chipDenominations}
+          raiseAllowed={raiseAllowed} canStraddle={iCanStraddle} straddleAmount={game.straddleAmount}
+          busy={busy} onFold={handleFold} onCheck={handleCheck} onCall={handleCall} onRaise={handleRaise}
+          allInAllowed={raiseAllowed || maxRaiseTotal <= game.currentBetToMatch}
+          onAllIn={handleAllIn} onStraddle={handleStraddle} />}
+      </ScrollView>
       <Sheet visible={menuVisible} title="Table menu" onClose={() => setMenuVisible(false)}>
         {isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setMenuVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}
         <Text style={{
@@ -633,10 +575,6 @@ export default function GameTableScreen({
           gameCode
         });
       }} />
-        {iCanStraddle && <Button variant="secondary" label={`Post straddle · ${game.straddleAmount}`} disabled={busy} onPress={() => {
-        setMenuVisible(false);
-        handleStraddle();
-      }} />}
         <Button variant="secondary" label="Hand history" onPress={() => {
         setMenuVisible(false);
         navigation.navigate('HandHistory', {
@@ -662,9 +600,7 @@ export default function GameTableScreen({
       }}>Players & chips</Text>
         {me?.seatIndex != null && <Button variant="secondary" label={myPendingRebuyRequest ? 'Rebuy pending' : 'Add chips / rebuy'} disabled={busy || liveInCurrentHand || !!myPendingRebuyRequest} onPress={() => {
         setMenuVisible(false);
-        setRebuyTargetId(null);
-        setRebuyAmount(String(game.defaultBuyIn));
-        setRebuyModalVisible(true);
+        openRebuyFor();
       }} />}
         {liveInCurrentHand && <Text style={{
         color: theme.textSecondary
@@ -718,7 +654,7 @@ export default function GameTableScreen({
       })()}
       </Sheet>
 
-      <AwardPotModal error={sheetError} visible={awardModalVisible} pot={game.pot} players={seatedPlayers} dealerSeatIndex={game.dealerSeatIndex} seatCount={game.seatCount} busy={busy} onConfirm={handleAward} onCancel={() => setAwardModalVisible(false)} />
+      {awardModalVisible && <AwardPotModal error={sheetError} pot={game.pot} players={seatedPlayers} dealerSeatIndex={game.dealerSeatIndex} seatCount={game.seatCount} busy={busy} onConfirm={handleAward} onCancel={() => setAwardModalVisible(false)} />}
 
 
       <Sheet visible={rebuyModalVisible} title={rebuyTargetId ? `Add chips · ${rebuyTarget?.displayName || 'Guest'}` : 'Add chips / rebuy'} onClose={() => {
@@ -726,8 +662,19 @@ export default function GameTableScreen({
         setRebuyModalVisible(false);
         setRebuyTargetId(null);
       }
-    }} footer={<Button label="Confirm added chips" busy={busy} onPress={confirmRebuy} />}>
-        <Notice error message={sheetError} /><Field numeric label="Amount to add · chips" value={rebuyAmount} onChangeText={setRebuyAmount} keyboardType="number-pad" />
+    }} footer={<Button label={isHost ? 'Confirm added chips' : 'Request rebuy'} busy={busy} onPress={confirmRebuy} />}>
+        <Notice error message={sheetError} />
+        <Text style={{ color: theme.textSecondary, fontFamily: monoFont }}>Table buy-in · {game.defaultBuyIn} chips</Text>
+        <View style={styles.presets}>
+          {[0.5, 1, 2].map(multiplier => {
+            const amount = Math.max(1, Math.round(game.defaultBuyIn * multiplier));
+            return <Button key={multiplier} label={`${multiplier}×`} hint={`Add ${amount} chips`}
+              style={{ flex: 1 }} variant={Number(rebuyAmount) === amount ? 'primary' : 'secondary'}
+              disabled={busy || !Number.isSafeInteger(amount)}
+              onPress={() => { setRebuyAmount(String(amount)); setSheetError(null); }} />;
+          })}
+        </View>
+        <Field numeric label="Amount to add · chips" value={rebuyAmount} onChangeText={setRebuyAmount} keyboardType="number-pad" />
         <Text style={{
         color: theme.textSecondary,
         fontFamily: monoFont,
@@ -777,10 +724,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1
   },
-  info: {
-    textAlign: 'center',
-    marginTop: 40
-  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -795,43 +738,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     letterSpacing: 0.2
   },
-  hostCol: {
-    alignItems: 'center'
-  },
-  hostHint: {
-    fontSize: 11,
-    textAlign: 'center',
-    marginBottom: 8,
-    paddingHorizontal: 20
-  },
-  waitingBar: {
-    borderTopWidth: 1,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12
-  },
-  waitingText: {
-    fontSize: 14,
-    textAlign: 'center'
-  },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8
-  },
-  rebuyLink: {
-    fontSize: 13,
-    fontWeight: '600'
-  },
-  rebuyRequestsBadge: {
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-    overflow: 'hidden'
   },
   breakBanner: {
     alignItems: 'center',
@@ -853,6 +763,8 @@ const styles = StyleSheet.create({
     fontSize: 14
   },
   joinBannerBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: 8,
     paddingHorizontal: 16,
     borderRadius: 8
@@ -861,25 +773,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700'
   },
-  seatChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 14
-  },
-  seatChip: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 1
-  },
-  seatChipText: {
-    fontSize: 13,
-    fontWeight: '600'
-  },
   body: {
     flex: 1,
-    minHeight: 140
+    minHeight: 0
   },
   compactPot: {
     margin: 12,
@@ -893,128 +789,12 @@ const styles = StyleSheet.create({
     padding: 7,
     paddingBottom: 16
   },
-  hostRow: {
-    flexDirection: 'row',
-    gap: 10,
-    paddingHorizontal: 16,
-    marginBottom: 8,
-    justifyContent: 'center'
+  dock: { flexGrow: 0, minHeight: 48, borderTopWidth: 1 },
+  dockRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 14, paddingVertical: 8, gap: 10, minHeight: 48,
   },
-  // Host controls (Deal Next Hand / Next Street / Award Pot) sized to the same 44pt+ touch-target standard as the
-  // action bar — the host taps these once per street all night, usually with the phone flat on the table.
-  hostBtn: {
-    minHeight: 48,
-    minWidth: 170,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  hostBtnOutline: {
-    backgroundColor: 'transparent',
-    borderWidth: 1
-  },
-  hostBtnText: {
-    fontWeight: '700',
-    fontSize: 15
-  },
-  actingForLabel: {
-    fontSize: 12,
-    lineHeight: 16,
-    textAlign: 'center',
-    marginTop: 10
-  },
-  yourTurnLabel: {
-    fontSize: 17,
-    lineHeight: 26,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 10,
-    letterSpacing: 0.5
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24
-  },
-  modal: {
-    borderRadius: 10,
-    padding: 22,
-    maxWidth: 340,
-    alignSelf: 'center',
-    width: '100%'
-  },
-  modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    marginBottom: 14
-  },
-  input: {
-    height: 46,
-    borderRadius: 6,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    borderWidth: 1,
-    marginBottom: 14
-  },
-  hint: {
-    fontSize: 11,
-    marginTop: -8,
-    marginBottom: 14
-  },
-  modalBtns: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center'
-  },
-  cancelText: {
-    fontSize: 15,
-    minHeight: 48,
-    paddingVertical: 12
-  },
-  confirmBtn: {
-    minHeight: 48,
-    justifyContent: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 6
-  },
-  confirmText: {
-    fontWeight: '600'
-  },
-  requestRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderBottomWidth: 1
-  },
-  requestText: {
-    fontSize: 14,
-    flex: 1,
-    marginRight: 10
-  },
-  requestActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14
-  },
-  denyText: {
-    fontSize: 13,
-    fontWeight: '600'
-  },
-  approveBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 6
-  },
-  approveText: {
-    fontSize: 13,
-    fontWeight: '600'
-  },
-  doneRow: {
-    alignItems: 'center',
-    marginTop: 16
-  }
+  mainAction: { flex: 1, maxWidth: 380 },
+  waiting: { flex: 1, fontFamily: displayFont, fontSize: 15, textAlign: 'center' },
+  presets: { flexDirection: 'row', gap: 8 },
 });

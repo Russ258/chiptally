@@ -3,44 +3,28 @@ import { View, Text, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { monoFont } from '../theme/fonts';
 
-const STREET_LABELS = { preflop: 'Pre-Flop', flop: 'Flop', turn: 'Turn', river: 'River' };
+const STREET_LABELS = { preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River' };
 
-// Shows the pot and betting street with a quiet, high-contrast amount on the felt table.
-export default function PotDisplay({ pot, street, currentBetToMatch, compact = false, inline = false, table = false }) {
+// Two lines leave room for bets between the top and bottom seats on short phones.
+export default function PotDisplay({ pot, street, currentBetToMatch, compact }) {
   const { theme } = useTheme();
-  return (
-    <View style={[styles.container,inline&&{flexDirection:'row',gap:12,flexWrap:'wrap'}]}>
-      <Text style={[styles.potLabel, { color: theme.textSecondary }]}>POT</Text>
-      <Text
-        style={[
-          styles.potAmount,
-          compact && { fontSize: 32, lineHeight: 38, textShadowRadius: 0 },
-          {
-            color: table ? theme.text : theme.accent,
-            fontFamily: monoFont,
-            textShadowColor: theme.accent,
-            ...(table ? {textShadowRadius:0,fontSize:compact?28:38,lineHeight:compact?32:44} : {}),
-          },
-        ]}
-      >
-        {table ? pot : `${pot}`}
-      </Text>
-      {street && <Text style={[styles.street, { color: theme.textSecondary }]}>{STREET_LABELS[street] || street}</Text>}
-      {!!currentBetToMatch && (
-        <Text style={[styles.betToMatch, { color: theme.badgeBB, fontFamily: monoFont }]}>
-          Bet to match {currentBetToMatch}
-        </Text>
-      )}
+  return <View style={styles.container}>
+    <View style={styles.line}>
+      <Text style={[styles.label, { color: theme.textSecondary }]}>POT</Text>
+      <Text style={[styles.amount, compact && styles.small, { color: theme.text }]}>{pot}</Text>
     </View>
-  );
+    {!!street && <View style={styles.line}>
+      <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '600' }}>{STREET_LABELS[street] || street}</Text>
+      {!!currentBetToMatch && <Text style={[styles.match, { color: theme.badgeBB }]}>Match {currentBetToMatch}</Text>}
+    </View>}
+  </View>;
 }
 
 const styles = StyleSheet.create({
   container: { alignItems: 'center', justifyContent: 'center' },
-  potLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 2 },
-  potAmount: {
-    fontSize: 46, fontWeight: '800', lineHeight: 50, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 12,
-  },
-  street: { fontSize: 12, marginTop: 1, fontWeight: '600' },
-  betToMatch: { fontSize: 13, marginTop: 6, fontWeight: '700' },
+  line: { flexDirection: 'row', gap: 7, alignItems: 'center' },
+  label: { fontSize: 13, fontWeight: '800', letterSpacing: 1.5 },
+  amount: { fontFamily: monoFont, fontSize: 38, lineHeight: 44, fontWeight: '800' },
+  small: { fontSize: 28, lineHeight: 32 },
+  match: { fontFamily: monoFont, fontSize: 12, fontWeight: '700' },
 });

@@ -7,7 +7,4 @@ export const monoFont = Platform.select({
   default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
 });
 
-// Display font used for titles, player names, and button labels. To try a different look, swap these two
-// constants for another @expo-google-fonts package (update the useFonts() call in App.js to match).
 export const displayFont = 'PlayfairDisplay_700Bold';
-export const displayFontRegular = 'PlayfairDisplay_400Regular';
