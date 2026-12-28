@@ -10,7 +10,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import { createGameWithCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
 import { DEFAULT_SEAT_COUNT, DEFAULT_SMALL_BLIND, DEFAULT_BIG_BLIND, DEFAULT_BUY_IN, DEFAULT_STRADDLE_MULTIPLIER, DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
-import { monoFont, displayFont, brandFont } from '../theme/fonts';
+import { monoFont, displayFont } from '../theme/fonts';
+import Wordmark from '../components/Wordmark';
 import Button from '../components/Button';
 import { PhonePage, PageHeading, Field, Segments, Notice, BottomNav } from '../components/PhoneUI';
 import { useMySessions } from '../hooks/useMySessions';
@@ -237,7 +238,7 @@ export default function HomeScreen({
     <View style={[styles.brand, short && { paddingBottom: 22 }]}>
       <ChipLogo size={short ? 96 : 160} />
       <Arrival style={{ alignItems: 'center' }}>
-        <Text accessibilityRole="header" style={[styles.wordmark, { color: theme.text, fontSize: short ? 38 : 49 }]}>ChipTally</Text>
+        <Wordmark width={short ? 172 : 218} />
         <Text style={{ color: theme.textSecondary, fontSize: 15, marginTop: 8 }}>Good company. Every chip counted.</Text>
       </Arrival>
     </View>
@@ -284,7 +285,6 @@ export default function HomeScreen({
 const styles = StyleSheet.create({
   settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12 },
   brand: { alignItems: 'center', paddingBottom: 34 },
-  wordmark: { fontFamily: brandFont, letterSpacing: -1.6 },
   start: { minHeight: 58, borderRadius: 19 },
   tip: { fontSize: 13, textAlign: 'center', lineHeight: 20, marginTop: 24 },
   label: {

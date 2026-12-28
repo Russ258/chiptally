@@ -17,7 +17,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Field, Notice } from '../components/PhoneUI';
-import { monoFont, displayFont, brandFont } from '../theme/fonts';
+import { monoFont, displayFont } from '../theme/fonts';
+import Wordmark from '../components/Wordmark';
 import Glass from '../components/Glass';
 import ActionBar from '../components/ActionBar';
 import Button from '../components/Button';
@@ -426,7 +427,7 @@ export default function GameTableScreen({
         <View style={styles.identity}>
           <Image source={require('../assets/chip-logo.png')} accessible={false}
             style={[styles.logo, { tintColor: theme.accent }]} />
-          {wide && <Text style={{ fontFamily: brandFont, fontSize: 19, color: theme.text }}>ChipTally</Text>}
+          {wide && <Wordmark width={86} />}
           <Text style={[styles.headerText, { color: theme.textSecondary }]}>#{gameCode}</Text>
         </View>
         <View style={styles.stage}>
