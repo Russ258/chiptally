@@ -10,7 +10,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { createGameWithCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
 import { DEFAULT_SEAT_COUNT, DEFAULT_SMALL_BLIND, DEFAULT_BIG_BLIND, DEFAULT_BUY_IN, DEFAULT_STRADDLE_MULTIPLIER, DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
-import { monoFont, displayFont } from '../theme/fonts';
+import { monoFont, displayFont, brandFont } from '../theme/fonts';
 import Button from '../components/Button';
 import { PhonePage, PageHeading, Field, Segments, Notice, BottomNav } from '../components/PhoneUI';
 import { useMySessions } from '../hooks/useMySessions';
@@ -284,7 +284,7 @@ export default function HomeScreen({
 const styles = StyleSheet.create({
   settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12 },
   brand: { alignItems: 'center', paddingBottom: 34 },
-  wordmark: { fontFamily: displayFont, letterSpacing: -1.6 },
+  wordmark: { fontFamily: brandFont, letterSpacing: -1.6 },
   start: { minHeight: 58, borderRadius: 19 },
   tip: { fontSize: 13, textAlign: 'center', lineHeight: 20, marginTop: 24 },
   label: {

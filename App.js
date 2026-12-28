@@ -3,6 +3,8 @@ import { listenForInvitationAlerts } from './lib/notifications';
 import { NavigationContainer,createNavigationContainerRef } from '@react-navigation/native';
 import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
+import { Manrope_700Bold } from '@expo-google-fonts/manrope/700Bold';
+import { DMMono_500Medium } from '@expo-google-fonts/dm-mono/500Medium';
 import { PlayfairDisplay_700Bold } from '@expo-google-fonts/playfair-display/700Bold';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
@@ -167,7 +169,7 @@ function Main() {
 }
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
-    PlayfairDisplay_700Bold
+    PlayfairDisplay_700Bold, Manrope_700Bold, DMMono_500Medium,
   });
   if (!fontsLoaded && !fontError) {
     return <View style={{

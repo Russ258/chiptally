@@ -22,6 +22,7 @@
       "requireFullScreen": true
     },
     "android": {
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/chip-icon-transparent.png",
         "backgroundColor": "#0E0F12"
@@ -57,7 +58,8 @@
           "cameraPermission": false,
           "microphonePermission": false
         }
-      ]
+      ],
+      ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false }]
     ]
   }
 }

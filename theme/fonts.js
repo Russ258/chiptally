@@ -1,10 +1,4 @@
-import { Platform } from 'react-native';
-
-// Cross-platform monospace font stack used for all dollar amounts, so figures align cleanly and read at a glance.
-export const monoFont = Platform.select({
-  ios: 'Menlo',
-  android: 'monospace',
-  default: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-});
-
-export const displayFont = 'PlayfairDisplay_700Bold';
+// Use a rounded sans for controls, fixed-width figures for amounts and the original serif for the wordmark.
+export const displayFont = 'Manrope_700Bold';
+export const monoFont = 'DMMono_500Medium';
+export const brandFont = 'PlayfairDisplay_700Bold';

@@ -2,31 +2,34 @@ import React from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { Arrival } from './Motion';
-import { monoFont } from '../theme/fonts';
+import { displayFont, monoFont } from '../theme/fonts';
 
-const STREET_LABELS = { preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River' };
-
-// Two lines leave room for bets between the top and bottom seats on short phones.
-export default function PotDisplay({ pot, street, currentBetToMatch, compact }) {
+export default function PotDisplay({ pot, currentBetToMatch, compact }) {
   const { theme } = useTheme();
+  const digits = String(pot).length;
+  const withChips = pot > 0 && digits <= 5;
+  // DM Mono glyphs occupy 0.6 em. Reserve the stack image's space before sizing the amount.
+  const available = withChips ? 88 : 144;
+  const size = Math.min(compact ? 34 : 46, Math.floor(available / (0.6 * digits)));
   return <View style={styles.container}>
-    <Arrival change={pot} y={-7} style={styles.line}>
-      <Image source={require('../assets/spade.png')} style={{ width: compact ? 26 : 34, height: compact ? 26 : 34 }} />
-      <Text style={[styles.label, { color: theme.tableAccent }]}>POT</Text>
-      <Text style={[styles.amount, compact && styles.small, { color: theme.text }]}>{pot}</Text>
+    <Text style={[styles.label, { color: theme.textSecondary }]}>POT</Text>
+    <Arrival change={pot} y={-5} style={styles.line}>
+      {withChips && <Image source={require('../assets/chip-stack.png')} resizeMode="contain"
+        style={{ width: compact ? 36 : 48, height: compact ? 31 : 43 }} />}
+      <Text style={[styles.amount, { color: theme.text, fontSize: size, lineHeight: compact ? 36 : 51 }]}>
+        {pot}
+      </Text>
     </Arrival>
-    {!!street && <View style={styles.line}>
-      <Text style={{ color: theme.textSecondary, fontSize: 12, fontWeight: '600' }}>{STREET_LABELS[street] || street}</Text>
-      {!!currentBetToMatch && <Text style={[styles.match, { color: theme.badgeBB }]}>Match {currentBetToMatch}</Text>}
-    </View>}
+    {!!currentBetToMatch && <Text style={[styles.match, { color: theme.textSecondary }]}>
+      {currentBetToMatch} to match
+    </Text>}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  container: { alignItems: 'center', justifyContent: 'center' },
-  line: { flexDirection: 'row', gap: 7, alignItems: 'center' },
-  label: { fontSize: 13, fontWeight: '800', letterSpacing: 1.5 },
-  amount: { fontFamily: monoFont, fontSize: 38, lineHeight: 44, fontWeight: '800' },
-  small: { fontSize: 28, lineHeight: 32 },
-  match: { fontFamily: monoFont, fontSize: 12, fontWeight: '700' },
+  container: { alignItems: 'center', width: 144, justifyContent: 'center' },
+  line: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  label: { fontFamily: displayFont, fontSize: 12, lineHeight: 16, letterSpacing: 2.5 },
+  amount: { fontFamily: monoFont, letterSpacing: -1, includeFontPadding: false },
+  match: { fontFamily: monoFont, fontSize: 12, lineHeight: 16 },
 });

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, Image, Switch, TouchableOpacity, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -17,10 +17,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Field, Notice } from '../components/PhoneUI';
-import { monoFont, displayFont } from '../theme/fonts';
+import { monoFont, displayFont, brandFont } from '../theme/fonts';
 import Glass from '../components/Glass';
-import Seat from '../components/Seat';
-import PotDisplay from '../components/PotDisplay';
 import ActionBar from '../components/ActionBar';
 import Button from '../components/Button';
 import Sheet from '../components/Sheet';
@@ -30,6 +28,8 @@ import AwardPotModal from '../components/AwardPotModal';
 import { canStraddle, checkChipConservation, computeMinRaiseTotal, canPlayerRaise, captureGameState } from '../lib/pokerLogic';
 import { DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
 import { submitAction, advanceStreet, startHand, awardPot, rebuy, requestRebuy, approveRebuy, denyRebuy, claimSeat, leaveGame, setBreak, undoLastAction, endSession } from '../lib/firestoreTransactions';
+
+const streets = { preflop: 'Pre-flop', flop: 'Flop', turn: 'Turn', river: 'River' };
 
 // Formats a millisecond duration as a compact "1h 23m" / "23m" clock-reading for the header's session-length stat.
 function formatElapsed(ms) {
@@ -62,6 +62,7 @@ export default function GameTableScreen({
     game,
     players,
     gameConfirmed,
+    playersConfirmed,
     error: loadError,
     retry: retryLoad
   } = useLiveGame(gameCode);
@@ -91,6 +92,15 @@ export default function GameTableScreen({
     setBodySize(prev => prev.width === width && prev.height === height ? prev : { width, height });
   }, []);
   const [tableOrientation, setTableOrientation] = useState('landscape');
+
+  const [sound, setSound] = useState(false);
+  useEffect(() => {
+    AsyncStorage.getItem('chiptally:chipSounds').then(value => setSound(value === 'on')).catch(() => {});
+  }, []);
+  const toggleSound = enabled => {
+    setSound(enabled);
+    AsyncStorage.setItem('chiptally:chipSounds', enabled ? 'on' : 'off').catch(() => {});
+  };
 
   const [reconnecting, setReconnecting] = useState(false);
   useFocusEffect(useCallback(() => {
@@ -194,14 +204,10 @@ export default function GameTableScreen({
     wasActingRef.current = canActNow;
   }, [game?.currentTurnSeatIndex, players, isHost, user.uid]);
   const seatedPlayers = useMemo(() => players.filter(p => p.seatIndex != null).sort((a, b) => a.seatIndex - b.seatIndex), [players]);
-  const ringLayout = viewportWidth > viewportHeight && bodySize.width >= 600;
-  const columns = bodySize.width >= 800 ? 4 : bodySize.width >= 540 ? 3 : 2;
+  const wide = viewportWidth >= 560 && viewportWidth > viewportHeight;
   const seatedIds = useMemo(() => seatedPlayers.map(p => p.id), [seatedPlayers]);
   const occupantOf = seatIndex => players.find(p => p.seatIndex === seatIndex);
 
-  // The chip leader crown only makes sense once there's more than one active player and stacks have actually
-  // diverged. On a tie the badge goes to exactly one seat (lowest seat index, arbitrary but stable) rather than
-  // to everyone level at the top — two or three seats all captioned "LEAD" says nobody is leading.
   const activePlayers = seatedPlayers.filter(p => p.isActive);
   const activeStacks = activePlayers.map(p => p.stack);
   const stacksVary = activeStacks.length > 1 && activeStacks.some(s => s !== activeStacks[0]);
@@ -414,42 +420,34 @@ export default function GameTableScreen({
       onPress: () => runAction(() => leaveGame(gameCode, user.uid, expectedState)).then(ok => ok && navigation.popToTop())
     }]);
   };
-  return <SafeAreaView style={[styles.container, {
-    backgroundColor: theme.background
-  }]}>
-      <View style={[styles.header, {
-      borderBottomColor: theme.border
-    }]}>
-        <View style={{
-        flex: 1,
-        flexDirection: ringLayout ? 'row' : 'column',
-        alignItems: ringLayout ? 'center' : 'flex-start',
-        gap: ringLayout ? 12 : 0
-      }}>
-          {ringLayout && <Text style={{
-          color: theme.text,
-          fontFamily: displayFont,
-          fontSize: 19
-        }}>ChipTally</Text>}
-          <Text style={[styles.headerText, {
-          color: theme.text,
-          fontFamily: monoFont
-        }]}>#{gameCode} · Hand {game.currentHandNumber}</Text>
-          <Text style={{
-          color: theme.textSecondary,
-          fontFamily: monoFont,
-          fontSize: 13,
-          marginTop: ringLayout ? 0 : 3
-        }}>{game.smallBlind}/{game.bigBlind}</Text>
+  const stage = onBreak ? 'On break' : canAwardPot ? 'Showdown' : streets[game.currentStreet] || 'Between hands';
+  return <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+      <View style={styles.header}>
+        <View style={styles.identity}>
+          {wide && <Image source={require('../assets/spade.png')} style={styles.logo} />}
+          {wide && <Text style={{ fontFamily: brandFont, fontSize: 19, color: theme.text }}>ChipTally</Text>}
+          <Text style={[styles.headerText, { color: theme.textSecondary }]}>#{gameCode}</Text>
+        </View>
+        <View style={styles.stage}>
+          <Text style={[styles.stageText, { color: theme.tableAccent }]}>{stage}</Text>
+          {wide && game.currentStreet && <View style={styles.progress}>
+            {Object.keys(streets).map(street => <View key={street} style={[styles.tick, {
+              backgroundColor: game.currentStreet === street ? theme.tableAccent : theme.railLight,
+            }]} />)}
+          </View>}
         </View>
         <View style={styles.headerRight}>
-          {isHost && pendingRebuyRequests.length > 0 && <Button variant="secondary" label={`Rebuys (${pendingRebuyRequests.length})`} onPress={() => setRebuyRequestsModalVisible(true)} />}
-          <Button variant="secondary" label="Table •••" style={{
-          minHeight: 44,
-          paddingVertical: 6
-        }} onPress={() => setMenuVisible(true)} />
+          <Text style={[styles.headerText, { color: theme.textSecondary }]}>
+            Hand {game.currentHandNumber}{wide ? '   ' : '\n'}{game.smallBlind}/{game.bigBlind}
+          </Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Table menu"
+            onPress={() => setMenuVisible(true)} style={[styles.menu, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+            <Text style={{ color: theme.text, fontSize: 17, letterSpacing: 1 }}>•••</Text>
+          </TouchableOpacity>
         </View>
       </View>
+      {isHost && pendingRebuyRequests.length > 0 && <Button variant="secondary"
+        label={`Rebuys (${pendingRebuyRequests.length})`} onPress={() => setRebuyRequestsModalVisible(true)} />}
 
       {reconnecting && !gameConfirmed && <View style={[styles.breakBanner, { backgroundColor: theme.accentSoft }]}>
         <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>Reconnecting…</Text>
@@ -499,27 +497,13 @@ export default function GameTableScreen({
         </View>}
 
       <View style={styles.body} onLayout={measureTable}>
-        {ringLayout ? <TableBoard game={game} players={seatedPlayers} width={bodySize.width} height={bodySize.height} userId={user.uid} chipLeaderId={chipLeaderId} onGuestPress={isHost ? setGuestMenuId : undefined} /> : <>
-          <View style={[styles.compactPot, {
-          borderColor: theme.border, backgroundColor: theme.surface,
-        }]}>
-            <PotDisplay pot={game.pot} street={game.currentStreet} currentBetToMatch={game.currentStreet && game.currentTurnSeatIndex !== null ? game.currentBetToMatch : 0} compact />
-          </View>
-          <ScrollView style={{
-          flex: 1
-        }} contentContainerStyle={styles.seatGrid}>
-            {seatedPlayers.map(p => <View key={p.id} style={{
-            width: `${100 / columns}%`,
-            padding: 8
-          }}>
-              <Seat grid player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === p.seatIndex} isSB={game.sbSeatIndex === p.seatIndex} isBB={game.bbSeatIndex === p.seatIndex} isTurn={game.currentTurnSeatIndex === p.seatIndex} isMe={p.id === user.uid} isChipLeader={p.id === chipLeaderId} toCall={game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0} onGuestPress={isHost ? setGuestMenuId : undefined} />
-            </View>)}
-          </ScrollView>
-        </>}
+        {bodySize.width > 0 && <TableBoard key={gameCode} game={game} players={seatedPlayers} width={bodySize.width}
+          height={bodySize.height} userId={user.uid} chipLeaderId={chipLeaderId} onGuestPress={isHost ? setGuestMenuId : undefined}
+          confirmed={gameConfirmed && playersConfirmed && checkChipConservation(game, players)} sound={sound} />}
       </View>
 
       <Glass overlay style={[styles.dock, {
-        maxHeight: Math.max(80, viewportHeight * (ringLayout ? 0.34 : 0.43)),
+        maxHeight: Math.max(80, viewportHeight * (wide ? 0.34 : 0.43)),
       }]}>
       <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
         {betweenHands && <View style={styles.dockRow}>
@@ -584,7 +568,12 @@ export default function GameTableScreen({
         <Text style={{
         color: theme.textSecondary,
         fontSize: 13
-      }}>Appearance</Text>
+      }}>Appearance & sound</Text>
+        <View style={styles.setting}>
+          <Text style={{ fontFamily: displayFont, color: theme.text }}>Chip sounds</Text>
+          <Switch accessibilityLabel="Chip sounds" hitSlop={8} trackColor={{ true: theme.accent }}
+            value={sound} onValueChange={toggleSound} />
+        </View>
         {Platform.OS !== 'web' && <Button variant="secondary" label={`Use ${tableOrientation === 'landscape' ? 'portrait' : 'landscape'}`} onPress={toggleTableOrientation} />}
         <View style={{
         minHeight: 48,
@@ -720,25 +709,17 @@ const styles = StyleSheet.create({
   container: {
     flex: 1
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderBottomWidth: 1
-  },
-  // Bumped from 12pt/secondary: this one line carries the game code, hand number and the stakes everyone is
-  // playing for, read across a lit table at arm's length. It was the smallest, faintest text on the screen.
-  headerText: {
-    fontSize: 13,
-    letterSpacing: 0.2
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8
-  },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, minHeight: 52 },
+  headerText: { fontFamily: monoFont, fontSize: 12, textAlign: 'right' },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },
+  logo: { width: 29, height: 29 },
+  stage: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
+  stageText: { fontFamily: displayFont, textTransform: 'uppercase', letterSpacing: 1.2, fontSize: 12, textAlign: 'center' },
+  progress: { flexDirection: 'row', gap: 4 },
+  tick: { height: 3, width: 12, borderRadius: 2 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  menu: { minWidth: 44, minHeight: 44, borderRadius: 15, borderWidth: 1, justifyContent: 'center', alignItems: 'center' },
+  setting: { flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'space-between' },
   breakBanner: {
     alignItems: 'center',
     paddingVertical: 8
@@ -772,18 +753,6 @@ const styles = StyleSheet.create({
   body: {
     flex: 1,
     minHeight: 0
-  },
-  compactPot: {
-    margin: 12,
-    padding: 12,
-    alignItems: 'center',
-    borderWidth: 1, borderRadius: 19
-  },
-  seatGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    padding: 7,
-    paddingBottom: 16
   },
   dock: { minHeight: 48, marginHorizontal: 8, marginBottom: 6, marginTop: 4 },
   dockRow: {

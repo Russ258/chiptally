@@ -1,5 +1,8 @@
 export const LightTheme = {
   mode: 'light',
+  seatGlass: 'rgba(255,255,255,0.95)',
+  turnRing: 'rgba(111,76,20,0.36)',
+  glow: '#C89A45',
   glass: 'rgba(248,249,252,0.74)',
   sheen: ['rgba(255,255,255,0.64)', 'rgba(131,149,176,0.08)'],
   glint: ['rgba(225,187,110,0.29)', 'rgba(230,206,166,0.08)'],
@@ -36,6 +39,9 @@ export const LightTheme = {
 
 export const DarkTheme = {
   mode: 'dark',
+  seatGlass: 'rgba(11,18,28,0.94)',
+  turnRing: 'rgba(236,203,141,0.29)',
+  glow: '#EBC983',
   glass: 'rgba(13,19,29,0.62)',
   sheen: ['rgba(185,210,242,0.095)', 'rgba(97,122,161,0.02)'],
   glint: ['rgba(238,197,123,0.17)', 'rgba(227,191,122,0.025)'],
@@ -47,8 +53,8 @@ export const DarkTheme = {
   tableAccent: '#ECCB8D',
   tableAccentText: '#191611',
   tableAvatarText: '#F3F4F6',
-  feltLight: '#203957',
-  feltDark: '#0B1424',
+  feltLight: '#204665',
+  feltDark: '#09192A',
   feltSeam: '#3A536C',
   railLight: '#4B5969',
   railDark: '#111822',
