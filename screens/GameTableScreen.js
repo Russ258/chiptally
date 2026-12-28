@@ -424,7 +424,8 @@ export default function GameTableScreen({
   return <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
       <View style={styles.header}>
         <View style={styles.identity}>
-          {wide && <Image source={require('../assets/spade.png')} style={styles.logo} />}
+          <Image source={require('../assets/chip-logo.png')} accessible={false}
+            style={[styles.logo, { tintColor: theme.accent }]} />
           {wide && <Text style={{ fontFamily: brandFont, fontSize: 19, color: theme.text }}>ChipTally</Text>}
           <Text style={[styles.headerText, { color: theme.textSecondary }]}>#{gameCode}</Text>
         </View>
@@ -712,7 +713,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, minHeight: 52 },
   headerText: { fontFamily: monoFont, fontSize: 12, textAlign: 'right' },
   identity: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },
-  logo: { width: 29, height: 29 },
+  logo: { width: 24, height: 24 },
   stage: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
   stageText: { fontFamily: displayFont, textTransform: 'uppercase', letterSpacing: 1.2, fontSize: 12, textAlign: 'center' },
   progress: { flexDirection: 'row', gap: 4 },

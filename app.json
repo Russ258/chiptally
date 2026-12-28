@@ -30,7 +30,9 @@
       "edgeToEdgeEnabled": true,
       "package": "com.russ2122.chiptally"
     },
-    "web": {},
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
     "extra": {
       "eas": {
         "projectId": "955760de-8ba3-4880-9ba8-d6dd89e573e4"
