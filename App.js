@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import AppNavigator from './navigation/AppNavigator';
 import ErrorBoundary from './components/ErrorBoundary';
+import { MotionProvider } from './hooks/useReducedMotion';
 import { DialogProvider } from './contexts/DialogContext';
 import { DarkTheme } from './theme/colors';
 import { isFirebaseConfigured } from './firebase';
@@ -179,12 +180,14 @@ export default function App() {
       </View>;
   }
   return <ThemeProvider>
+    <MotionProvider>
       <DialogProvider>
-      <ErrorBoundary>
-        {isFirebaseConfigured ? <AuthProvider>
+        <ErrorBoundary>
+          {isFirebaseConfigured ? <AuthProvider>
             <Main />
           </AuthProvider> : <FirebaseNotConfigured />}
-      </ErrorBoundary>
+        </ErrorBoundary>
       </DialogProvider>
-    </ThemeProvider>;
+    </MotionProvider>
+  </ThemeProvider>;
 }

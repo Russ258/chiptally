@@ -18,6 +18,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Field, Notice } from '../components/PhoneUI';
 import { monoFont, displayFont } from '../theme/fonts';
+import Glass from '../components/Glass';
 import Seat from '../components/Seat';
 import PotDisplay from '../components/PotDisplay';
 import ActionBar from '../components/ActionBar';
@@ -437,8 +438,8 @@ export default function GameTableScreen({
           <Text style={{
           color: theme.textSecondary,
           fontFamily: monoFont,
-          fontSize: 11,
-          marginTop: 3
+          fontSize: 13,
+          marginTop: ringLayout ? 0 : 3
         }}>{game.smallBlind}/{game.bigBlind}</Text>
         </View>
         <View style={styles.headerRight}>
@@ -500,7 +501,7 @@ export default function GameTableScreen({
       <View style={styles.body} onLayout={measureTable}>
         {ringLayout ? <TableBoard game={game} players={seatedPlayers} width={bodySize.width} height={bodySize.height} userId={user.uid} chipLeaderId={chipLeaderId} onGuestPress={isHost ? setGuestMenuId : undefined} /> : <>
           <View style={[styles.compactPot, {
-          borderColor: theme.border
+          borderColor: theme.border, backgroundColor: theme.surface,
         }]}>
             <PotDisplay pot={game.pot} street={game.currentStreet} currentBetToMatch={game.currentStreet && game.currentTurnSeatIndex !== null ? game.currentBetToMatch : 0} compact />
           </View>
@@ -511,22 +512,16 @@ export default function GameTableScreen({
             width: `${100 / columns}%`,
             padding: 8
           }}>
-              <Seat player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === p.seatIndex} isSB={game.sbSeatIndex === p.seatIndex} isBB={game.bbSeatIndex === p.seatIndex} isTurn={game.currentTurnSeatIndex === p.seatIndex} isMe={p.id === user.uid} isChipLeader={p.id === chipLeaderId} toCall={game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0} onGuestPress={isHost ? setGuestMenuId : undefined} />
-              {!!p.currentStreetBet && <Text style={{
-              color: theme.textSecondary,
-              fontFamily: monoFont,
-              textAlign: 'center',
-              fontSize: 12
-            }}>Bet {p.currentStreetBet}</Text>}
+              <Seat grid player={p} inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === p.seatIndex} isSB={game.sbSeatIndex === p.seatIndex} isBB={game.bbSeatIndex === p.seatIndex} isTurn={game.currentTurnSeatIndex === p.seatIndex} isMe={p.id === user.uid} isChipLeader={p.id === chipLeaderId} toCall={game.currentStreet ? Math.max(0, game.currentBetToMatch - p.currentStreetBet) : 0} onGuestPress={isHost ? setGuestMenuId : undefined} />
             </View>)}
           </ScrollView>
         </>}
       </View>
 
-      <ScrollView style={[styles.dock, {
+      <Glass overlay style={[styles.dock, {
         maxHeight: Math.max(80, viewportHeight * (ringLayout ? 0.34 : 0.43)),
-        backgroundColor: theme.surface, borderColor: theme.border,
-      }]} keyboardShouldPersistTaps="handled">
+      }]}>
+      <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
         {betweenHands && <View style={styles.dockRow}>
           {isHost && <Button label={onBreak ? 'Resume play' : 'Deal Next Hand'} style={styles.mainAction}
             variant={me?.seatIndex != null && me.stack === 0 && !onBreak ? 'secondary' : 'primary'}
@@ -560,6 +555,7 @@ export default function GameTableScreen({
           allInAllowed={raiseAllowed || maxRaiseTotal <= game.currentBetToMatch}
           onAllIn={handleAllIn} onStraddle={handleStraddle} />}
       </ScrollView>
+      </Glass>
       <Sheet visible={menuVisible} title="Table menu" onClose={() => setMenuVisible(false)}>
         {isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setMenuVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}
         <Text style={{
@@ -781,7 +777,7 @@ const styles = StyleSheet.create({
     margin: 12,
     padding: 12,
     alignItems: 'center',
-    borderBottomWidth: 1
+    borderWidth: 1, borderRadius: 19
   },
   seatGrid: {
     flexDirection: 'row',
@@ -789,7 +785,7 @@ const styles = StyleSheet.create({
     padding: 7,
     paddingBottom: 16
   },
-  dock: { flexGrow: 0, minHeight: 48, borderTopWidth: 1 },
+  dock: { minHeight: 48, marginHorizontal: 8, marginBottom: 6, marginTop: 4 },
   dockRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: 14, paddingVertical: 8, gap: 10, minHeight: 48,

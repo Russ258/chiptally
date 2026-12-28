@@ -18,8 +18,11 @@ import {
 } from '../lib/settlement';
 import { recordSessionResult } from '../lib/leaderboard';
 import { listMyFriendships, sendFriendRequest } from '../lib/friendships';
+import Glass from '../components/Glass';
+import Icon from '../components/Icon';
+import { Arrival } from '../components/Motion';
 import Button from '../components/Button';
-import { PhonePage, PageHeading, Avatar, Notice } from '../components/PhoneUI';
+import { PhonePage, Avatar, Notice } from '../components/PhoneUI';
 import { monoFont, displayFont } from '../theme/fonts';
 
 // Presents confirmed final results and suggested transfers while preserving save retries.
@@ -202,64 +205,84 @@ export default function SettlementScreen({
       if (error.name !== 'AbortError') alert('Could not share', error.message);
     }
   };
-  const card = mine => [styles.card, {
-    backgroundColor: mine ? theme.accentSoft : theme.surface,
-    borderColor: mine ? theme.accent : theme.border,
-  }];
-
+  const paidCount = payments.filter(payment => marks[paymentKey(payment)]?.paid).length;
   return <PhonePage footer={<View style={styles.row}>
-    <Button label="Share results" style={{ flex: 2 }} onPress={handleShare} />
+    <Button icon="share" label="Share results" style={{ flex: 2 }} onPress={handleShare} />
     <Button variant="secondary" label="Home" style={{ flex: 1 }} onPress={() => navigation.popTo('Home')} />
   </View>}>
-    <PageHeading eyebrow={`TABLE ${gameCode} · ${game.currentHandNumber} ${game.currentHandNumber === 1 ? 'HAND' : 'HANDS'}`} title="Who pays whom" />
-    {rate && <Text style={{ fontFamily: monoFont, color: theme.textSecondary, marginBottom: 14 }}>
-      1,000 chips = {formatCash(rate.cents, rate)}
-    </Text>}
-    {payments.map(payment => {
+    <Text style={[styles.caption, { color: theme.accent }]}>
+      TABLE {gameCode}  ·  {game.currentHandNumber} {game.currentHandNumber === 1 ? 'HAND' : 'HANDS'}
+    </Text>
+    <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Who pays whom</Text>
+    <View style={[styles.row, { marginBottom: 20, flexWrap: 'wrap' }]}>
+      {rate && <Text style={[styles.meta, { color: theme.textSecondary }]}>
+        1,000 chips = {formatCash(rate.cents, rate)}
+      </Text>}
+      {!!payments.length && paymentLoaded && <Text accessibilityLiveRegion="polite"
+        style={[styles.meta, { color: paidCount === payments.length ? theme.green : theme.textSecondary }]}>
+        {paidCount}/{payments.length} paid
+      </Text>}
+    </View>
+    {payments.map((payment, index) => {
       const key = paymentKey(payment);
       const mine = payment.from === user.uid || payment.to === user.uid;
       const paid = marks[key]?.paid === true;
       const toggle = () => togglePayment(payment);
-      return <View key={key} style={card(mine)}>
-        <Text style={[styles.sentence, { color: theme.text }]}>
-          {transferWording(payment, names, user.uid)} <Text style={{ fontFamily: monoFont, color: mine ? theme.accent : theme.text }}>
-            {paymentAmount(payment, rate, rounded)}
-          </Text>
-        </Text>
-        <View style={styles.row}>
-          <Text style={{ flex: 1, fontWeight: '700', color: paid ? theme.green : theme.textSecondary }}>
-            {!paymentLoaded ? 'Checking status…' : paid ? 'Paid' : 'Unpaid'}
-          </Text>
-          {game.hostUid === user.uid && <Button variant="secondary" label={paid ? 'Undo paid mark' : 'Mark paid'}
-            style={styles.mark} busy={paymentBusy === key} disabled={!paymentLoaded || !!paymentBusy}
-            onPress={() => paid ? alert('Undo paid mark?', 'This puts the transfer back on the unpaid checklist.', [
-              { text: 'Keep paid', style: 'cancel' }, { text: 'Undo mark', onPress: toggle },
-            ]) : toggle()} />}
-        </View>
-      </View>;
+      const [amount, chips] = paymentAmount(payment, rate, rounded).split(' · ');
+      const highlight = mine && !paid;
+      return <Arrival key={key} delay={Math.min(index, 3) * 55}>
+        <Glass accent={highlight} style={styles.card}>
+          <View style={styles.row}>
+            <Text style={[styles.sentence, { color: mine ? theme.accent : theme.text }]}>
+              {transferWording(payment, names, user.uid)}
+            </Text>
+            <Arrival change={paid} y={4} style={styles.status}>
+              {paid && <Icon name="check" size={16} color={theme.green} />}
+              <Text style={{ fontWeight: '600', fontSize: 13, color: paid ? theme.green : theme.textSecondary }}>
+                {!paymentLoaded ? 'Checking…' : paid ? 'Paid' : 'Unpaid'}
+              </Text>
+            </Arrival>
+          </View>
+          <View style={[styles.row, { flexWrap: 'wrap' }]}>
+            <View style={{ flexGrow: 1, flexShrink: 1, gap: 3 }}>
+              <Text style={[styles.amount, { color: paid ? theme.textSecondary : theme.text }]}>{amount}</Text>
+              {!!chips && <Text style={[styles.meta, { color: theme.textSecondary }]}>{chips}</Text>}
+            </View>
+            {game.hostUid === user.uid && <Button variant="secondary" label={paid ? 'Undo paid mark' : 'Mark paid'}
+              style={styles.mark} busy={paymentBusy === key} disabled={!paymentLoaded || !!paymentBusy}
+              onPress={() => paid ? alert('Undo paid mark?', 'This puts the transfer back on the unpaid checklist.', [
+                { text: 'Keep paid', style: 'cancel' }, { text: 'Undo mark', onPress: toggle },
+              ]) : toggle()} />}
+          </View>
+        </Glass>
+      </Arrival>;
     })}
-    <Notice message={payments.length ? 'The host marks payments here. No money moves in the app.' : 'No transfers needed.'} />
+    <Notice message={payments.length ? 'The host tracks payments. Pay outside the app.' : 'No transfers needed.'} />
     {rounded && <Notice message="Cash nets are rounded to the cent. Approximate chip equivalents are marked ≈. Final stacks are exact." />}
     <Notice error message={paymentError} />
     {!!paymentError && <Button variant="secondary" label="Retry checklist" onPress={() => setPaymentAttempt(n => n + 1)} />}
 
     <Text style={[styles.heading, { color: theme.text }]}>Final results</Text>
-    {results.map(p => <View key={p.id} style={card(p.id === user.uid)}>
-      <View style={styles.row}>
-        <Avatar name={p.displayName} photoURL={p.photoURL} size={36} />
-        <Text style={{ flex: 1, fontFamily: displayFont, fontSize: 18, color: theme.text }}>
-          {p.displayName}{p.id === user.uid ? ' · You' : ''}
+    <Glass style={{ paddingHorizontal: 16 }}>
+      {results.map((p, index) => <View key={p.id} style={[styles.resultRow, {
+        borderTopWidth: index ? 1 : 0, borderColor: theme.border,
+      }]}>
+        <View style={styles.row}>
+          <Avatar name={p.displayName} photoURL={p.photoURL} size={30} />
+          <Text style={{ flex: 1, fontFamily: displayFont, fontSize: 17, color: p.id === user.uid ? theme.accent : theme.text }}>
+            {p.displayName}{p.id === user.uid ? ' · You' : ''}
+          </Text>
+        </View>
+        <Text style={[styles.result, { color: p.net < 0 ? theme.red : p.net > 0 ? theme.green : theme.text }]}>
+          {resultAmount(p.net, p.cents, rate)}
         </Text>
-      </View>
-      <Text style={[styles.result, { color: p.net < 0 ? theme.red : p.net > 0 ? theme.green : theme.text }]}>
-        {resultAmount(p.net, p.cents, rate)}
-      </Text>
-      <Text style={{ fontFamily: monoFont, color: theme.textSecondary }}>Buy-in {p.totalBuyIn} · Final stack {p.stack}</Text>
-      {!user.isAnonymous && addableAccounts.has(p.id) && !connectedUids.has(p.id) && !sentRequests.has(p.id) &&
-        <Button variant="secondary" label={`Add ${p.displayName} as friend`} onPress={() => handleAddFriend(p.id)} />}
-      {sentRequests.has(p.id) && <Notice message="Friend request sent" />}
-    </View>)}
-    <Text style={{ fontFamily: monoFont, color: theme.textSecondary, marginVertical: 14 }}>{balanceSummary(players)}</Text>
+        <Text style={{ fontFamily: monoFont, color: theme.textSecondary }}>Buy-in {p.totalBuyIn} · Final stack {p.stack}</Text>
+        {!user.isAnonymous && addableAccounts.has(p.id) && !connectedUids.has(p.id) && !sentRequests.has(p.id) &&
+          <Button variant="secondary" label={`Add ${p.displayName} as friend`} onPress={() => handleAddFriend(p.id)} />}
+        {sentRequests.has(p.id) && <Notice message="Friend request sent" />}
+      </View>)}
+    </Glass>
+    <Text style={[styles.meta, { color: theme.textSecondary, marginVertical: 14 }]}>{balanceSummary(players)}</Text>
     <View style={styles.row}>
       <Button style={{ flex: 1 }} variant="secondary" label="Session stats" onPress={() => navigation.navigate('SessionStats', { gameCode })} />
       <Button style={{ flex: 1 }} variant="secondary" label="Hand history" onPress={() => navigation.navigate('HandHistory', { gameCode })} />
@@ -276,10 +299,16 @@ export default function SettlementScreen({
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  card: { padding: 16, borderWidth: 1, borderRadius: 16, marginBottom: 10, gap: 10 },
-  sentence: { fontFamily: displayFont, fontSize: 20, lineHeight: 29 },
-  mark: { minHeight: 44, paddingVertical: 8 },
-  heading: { fontFamily: displayFont, fontSize: 23, marginTop: 14, marginBottom: 12 },
-  result: { fontFamily: monoFont, fontSize: 19, fontWeight: '700' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  caption: { fontFamily: monoFont, fontSize: 12, letterSpacing: 1.5 },
+  title: { fontFamily: displayFont, fontSize: 34, letterSpacing: -0.7, marginVertical: 8 },
+  meta: { fontFamily: monoFont, fontSize: 13 },
+  card: { padding: 18, marginBottom: 12, gap: 16 },
+  sentence: { fontFamily: displayFont, fontSize: 21, flexShrink: 1 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  amount: { fontFamily: monoFont, fontSize: 28, fontWeight: '700', letterSpacing: -1 },
+  mark: { minHeight: 44, paddingVertical: 8, paddingHorizontal: 12 },
+  heading: { fontFamily: displayFont, fontSize: 24, marginTop: 14, marginBottom: 12 },
+  resultRow: { paddingVertical: 16, gap: 7 },
+  result: { fontFamily: monoFont, fontSize: 18, fontWeight: '700' },
 });

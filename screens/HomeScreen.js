@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, Switch, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Switch, StyleSheet, useWindowDimensions } from 'react-native';
 import { serverTimestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
@@ -15,6 +15,8 @@ import Button from '../components/Button';
 import { PhonePage, PageHeading, Field, Segments, Notice, BottomNav } from '../components/PhoneUI';
 import { useMySessions } from '../hooks/useMySessions';
 import { rememberSession, sessionRoute } from '../lib/sessions';
+import Glass from '../components/Glass';
+import { Arrival } from '../components/Motion';
 import ChipLogo from '../components/ChipLogo';
 
 // Presents the phone home screen and the first step of a new table's setup.
@@ -35,6 +37,8 @@ export default function HomeScreen({
     error,
     retry
   } = useMySessions(user.uid);
+  const { height } = useWindowDimensions();
+  const short = height < 700;
   const open = sessions.filter(s => s.status !== 'complete');
   const [mode, setMode] = useState('idle');
   const [group,setGroup]=useState(null);
@@ -230,31 +234,20 @@ export default function HomeScreen({
     <Notice error message={errors.settings} />
   </PhonePage>;
   return <PhonePage footer={<BottomNav navigation={navigation} active="Home" />}>
-    <View style={styles.brand}><ChipLogo size={88} /><Text style={{
-        fontFamily: displayFont,
-        color: theme.text,
-        fontSize: 34,
-        marginTop: 10
-      }}>ChipTally</Text><Text style={{
-        color: theme.textSecondary,
-        textAlign: 'center',
-        fontSize: 15,
-        lineHeight: 23,
-        marginTop: 10
-      }}>Good company. Every chip counted.</Text></View>
-    <Button label="Create game" onPress={() => {setGroup(null);setCashEnabled(false);setMode('create');}} style={{
-      marginBottom: 12
-    }} /><Button variant="secondary" label="Join game · free" onPress={() => navigation.navigate('Join')} />
-    <View style={[styles.resume, {
-      backgroundColor: theme.surface,
-      borderColor: theme.border
-    }]}>
-      <Text style={{
-        fontFamily: displayFont,
-        color: theme.text,
-        fontSize: 19,
-        marginBottom: 12
-      }}>Back to the table</Text>
+    <View style={[styles.brand, short && { paddingBottom: 22 }]}>
+      <ChipLogo size={short ? 96 : 160} />
+      <Arrival style={{ alignItems: 'center' }}>
+        <Text accessibilityRole="header" style={[styles.wordmark, { color: theme.text, fontSize: short ? 38 : 49 }]}>ChipTally</Text>
+        <Text style={{ color: theme.textSecondary, fontSize: 15, marginTop: 8 }}>Good company. Every chip counted.</Text>
+      </Arrival>
+    </View>
+    <Arrival delay={70} style={{ gap: 12 }}>
+      <Button icon="plus" label="Create game" style={styles.start}
+        onPress={() => { setGroup(null); setCashEnabled(false); setMode('create'); }} />
+      <Button icon="enter" label="Join game" variant="secondary" style={styles.start} onPress={() => navigation.navigate('Join')} />
+    </Arrival>
+    {(open.length > 0 || loading || error) && <Glass style={styles.resume}>
+      <Text style={{ fontFamily: displayFont, color: theme.text, fontSize: 19, marginBottom: 8 }}>Back to the table</Text>
       {open.length ? open.slice(0, 2).map(s => <Pressable key={s.gameCode} accessibilityRole="button" accessibilityLabel={`Resume table ${s.gameCode}`} onPress={() => navigation.navigate(sessionRoute(s), {
         gameCode: s.gameCode
       })} style={{
@@ -282,22 +275,18 @@ export default function HomeScreen({
         tab: 'active'
       })} />}
       {error && <Button variant="secondary" label="Retry loading tables" onPress={retry} />}
-    </View>
-    <Text style={{
-      color: theme.textSecondary,
-      fontSize: 13,
-      lineHeight: 21,
-      marginTop: 22
-    }}>Playing together in person? The host can add anyone without a phone. ChipTally tracks the chips; cards and payments stay at your table.</Text>
+    </Glass>}
+    {!short && !open.length && !loading && !error && <Text style={[styles.tip, { color: theme.textSecondary }]}>
+      Playing in person? Guests can join without a phone.
+    </Text>}
   </PhonePage>;
 }
 const styles = StyleSheet.create({
   settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12 },
-  brand: {
-    alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 32
-  },
+  brand: { alignItems: 'center', paddingBottom: 34 },
+  wordmark: { fontFamily: displayFont, letterSpacing: -1.6 },
+  start: { minHeight: 58, borderRadius: 19 },
+  tip: { fontSize: 13, textAlign: 'center', lineHeight: 20, marginTop: 24 },
   label: {
     fontSize: 13,
     marginBottom: 10
@@ -316,11 +305,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center'
   },
-  resume: {
-    marginTop: 28,
-    padding: 18,
-    borderRadius: 18,
-    borderWidth: 1,
-    minHeight: 128
-  }
+  resume: { marginTop: 24, padding: 18 },
 });

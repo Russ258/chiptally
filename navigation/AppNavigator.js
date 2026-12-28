@@ -31,9 +31,6 @@ function ProfileButton({
   const {
     user
   } = useAuth();
-  const {
-    theme
-  } = useTheme();
   return <TouchableOpacity accessibilityRole="button" accessibilityLabel="Your profile and settings" style={styles.profileBtn} onPress={() => navigation.navigate('Profile')}><Avatar name={user?.displayName || 'Guest'} photoURL={user?.photoURL} size={34} /></TouchableOpacity>;
 }
 
@@ -45,8 +42,9 @@ export default function AppNavigator() {
   const reduced = useReducedMotion();
   return <Stack.Navigator screenOptions={{
     headerStyle: {
-      backgroundColor: theme.surface
+      backgroundColor: theme.background
     },
+    headerShadowVisible: false,
     headerTintColor: theme.text,
     headerTitleStyle: {
       fontFamily: displayFont,
@@ -59,7 +57,7 @@ export default function AppNavigator() {
       <Stack.Screen name="Home" component={HomeScreen} options={({
       navigation
     }) => ({
-      title: 'ChipTally',
+      title: '',
       headerRight: () => <ProfileButton navigation={navigation} />
     })} />
       <Stack.Screen name="Groups" component={GroupsScreen} options={{title:'Poker groups'}} />
@@ -81,7 +79,7 @@ export default function AppNavigator() {
       orientation: 'default'
     }} />
       <Stack.Screen name="Settlement" component={SettlementScreen} options={{
-      title: 'Results'
+      title: 'ChipTally'
     }} />
       <Stack.Screen name="Profile" component={ProfileScreen} options={{
       title: 'Your profile'

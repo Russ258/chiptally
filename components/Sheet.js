@@ -2,6 +2,9 @@ import React from 'react';
 import { Modal, View, Text, Pressable, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import Glass from './Glass';
+import Icon from './Icon';
+import { Arrival } from './Motion';
 import { displayFont } from '../theme/fonts';
 
 // Presents a scrollable, keyboard-aware control sheet with an explicit close button and native back handling.
@@ -20,28 +23,25 @@ export default function Sheet({
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.overlay, {
       backgroundColor: theme.dialogOverlay
     }]}>
-      <View style={[styles.sheet, {
-        backgroundColor: theme.surface,
-        borderColor: theme.border
-      }]} accessibilityViewIsModal>
-        <View style={styles.header}>
-          <Text accessibilityRole="header" style={[styles.title, {
-            color: theme.text,
-            fontFamily: displayFont
-          }]}>{title}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={styles.close}>
-            <Text style={{
-              color: theme.textSecondary
-            }}>Close</Text>
-          </Pressable>
-        </View>
-        <ScrollView key={title} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView>
-        {footer && <View style={{
-          padding: 16,
-          borderTopWidth: 1,
-          borderTopColor: theme.border
-        }}>{footer}</View>}
-      </View>
+      <Arrival style={styles.sheet} y={24}>
+        <Glass overlay style={{ flexShrink: 1 }} accessibilityViewIsModal>
+          <View style={styles.header}>
+            <Text accessibilityRole="header" style={[styles.title, {
+              color: theme.text,
+              fontFamily: displayFont
+            }]}>{title}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Close ${title}`} onPress={onClose} style={styles.close}>
+              <Icon name="close" color={theme.textSecondary} />
+            </Pressable>
+          </View>
+          <ScrollView key={title} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>{children}</ScrollView>
+          {footer && <View style={{
+            padding: 16,
+            borderTopWidth: 1,
+            borderTopColor: theme.border
+          }}>{footer}</View>}
+        </Glass>
+      </Arrival>
     </KeyboardAvoidingView>
   </Modal>;
 }
@@ -55,10 +55,7 @@ const styles = StyleSheet.create({
   sheet: {
     width: '100%',
     maxWidth: 520,
-    maxHeight: '90%',
-    borderRadius: 20,
-    borderWidth: 1,
-    overflow: 'hidden'
+    maxHeight: '96%'
   },
   header: {
     flexDirection: 'row',
