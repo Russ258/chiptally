@@ -8,7 +8,8 @@
     "ios": "node scripts/native-build.cjs",
     "web": "expo start --web",
     "test": "jest",
-    "test:emulator": "firebase emulators:exec --only auth,firestore,storage --project demo-chiptally \"node test/emulator.cjs\""
+    "test:emulator": "firebase emulators:exec --only auth,firestore,storage --project demo-chiptally \"node test/emulator.cjs\"",
+    "demo": "node scripts/demo/run.cjs"
   },
   "dependencies": {
     "@expo-google-fonts/dm-mono": "^0.4.2",
@@ -46,6 +47,7 @@
   "private": true,
   "devDependencies": {
     "@babel/preset-env": "^7.29.7",
+    "@expo-google-fonts/playfair-display": "0.4.2",
     "babel-jest": "^30.4.1",
     "jest": "^30.4.2"
   },
