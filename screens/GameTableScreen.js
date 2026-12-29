@@ -9,9 +9,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useLiveGame } from '../hooks/useLiveGame';
+import { useSettled } from '../hooks/useSettled';
 import { useSessionLink } from '../hooks/useSessionLink';
 import LoadState from '../components/LoadState';
-import { actionGuard, seatSummary } from '../lib/tableActions';
+import { actionGuard, controlsKey, seatSummary } from '../lib/tableActions';
 import { parseChipAmount } from '../lib/amounts';
 import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
@@ -80,6 +81,9 @@ export default function GameTableScreen({
   const [joinSeatIndex, setJoinSeatIndex] = useState(null);
   const [joinBuyIn, setJoinBuyIn] = useState('');
   const [busy, setBusy] = useState(false);
+  // The next player's buttons can appear exactly where the last tap landed, so they stay off for a moment.
+  const settled = useSettled(controlsKey(game));
+  const locked = busy || !settled;
   const busyRef = useRef(false);
   const [requestError, setRequestError] = useState(null);
   const [requestAttempt, setRequestAttempt] = useState(0);
@@ -511,19 +515,19 @@ export default function GameTableScreen({
         {betweenHands && <View style={styles.dockRow}>
           {isHost && <Button label={onBreak ? 'Resume play' : 'Deal Next Hand'} style={styles.mainAction}
             variant={me?.seatIndex != null && me.stack === 0 && !onBreak ? 'secondary' : 'primary'}
-            busy={busy} onPress={onBreak ? handleResumeGame : handleDealNextHand} />}
+            busy={busy} disabled={!settled} onPress={onBreak ? handleResumeGame : handleDealNextHand} />}
           {!!waitingMessage && <Text style={[styles.waiting, { color: theme.textSecondary }]}>{waitingMessage}</Text>}
           {me?.seatIndex != null && <Button label={myPendingRebuyRequest ? 'Rebuy pending' : 'Rebuy'}
             variant={me.stack === 0 ? 'primary' : 'secondary'}
-            disabled={busy || !!myPendingRebuyRequest} onPress={() => openRebuyFor()} />}
+            disabled={locked || !!myPendingRebuyRequest} onPress={() => openRebuyFor()} />}
         </View>}
         {isHost && canAdvanceStreet && <View style={styles.dockRow}>
-          <Button label={noMoreBettingPossible ? 'Run It Out' : 'Next Street'} busy={busy}
+          <Button label={noMoreBettingPossible ? 'Run It Out' : 'Next Street'} busy={busy} disabled={!settled}
             style={styles.mainAction} onPress={handleNextStreet} />
           {noMoreBettingPossible && <Text style={[styles.waiting, { color: theme.textSecondary }]}>Deal through to showdown</Text>}
         </View>}
         {isHost && canAwardPot && <View style={styles.dockRow}>
-          <Button label="Award Pot" busy={busy} style={styles.mainAction} onPress={() => {
+          <Button label="Award Pot" busy={busy} disabled={!settled} style={styles.mainAction} onPress={() => {
             awardStateRef.current = expectedState;
             setAwardModalVisible(true);
           }} />
@@ -537,7 +541,7 @@ export default function GameTableScreen({
           myStack={actingPlayer.stack} myStreetBet={actingPlayer.currentStreetBet}
           minRaiseTotal={minRaiseTotal} maxRaiseTotal={maxRaiseTotal} chipDenominations={chipDenominations}
           raiseAllowed={raiseAllowed} canStraddle={iCanStraddle} straddleAmount={game.straddleAmount}
-          busy={busy} onFold={handleFold} onCheck={handleCheck} onCall={handleCall} onRaise={handleRaise}
+          busy={locked} onFold={handleFold} onCheck={handleCheck} onCall={handleCall} onRaise={handleRaise}
           allInAllowed={raiseAllowed || maxRaiseTotal <= game.currentBetToMatch}
           onAllIn={handleAllIn} onStraddle={handleStraddle} />}
       </ScrollView>
