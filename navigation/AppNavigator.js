@@ -78,8 +78,7 @@ export default function AppNavigator() {
     }} />
       <Stack.Screen name="GameTable" component={GameTableScreen} options={{
       title: 'Table',
-      headerShown: false,
-      orientation: 'default'
+      headerShown: false
     }} />
       <Stack.Screen name="Settlement" component={SettlementScreen} options={{
       title: 'ChipTally'

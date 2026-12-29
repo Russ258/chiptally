@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useState } from 'react';
 import { Modal, View, Text, StyleSheet } from 'react-native';
 import { useTheme } from './ThemeContext';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import { useModalOrientations } from '../hooks/useModalOrientations';
 import Glass from '../components/Glass';
 import Button from '../components/Button';
 import { displayFont, monoFont } from '../theme/fonts';
@@ -11,6 +12,7 @@ const DialogContext = createContext(null);
 export function DialogProvider({ children }) {
   const { theme } = useTheme();
   const reduced = useReducedMotion();
+  const orientations = useModalOrientations();
   const [queue, setQueue] = useState([]);
   const alert = useCallback((title, message, buttons = [{ text: 'OK' }]) => {
     setQueue((current) => [...current, { title, message, buttons }]);
@@ -24,7 +26,7 @@ export function DialogProvider({ children }) {
   return (
     <DialogContext.Provider value={{ alert }}>
       {children}
-      <Modal visible={!!dialog} transparent animationType={reduced ? 'none' : 'fade'} supportedOrientations={['portrait', 'landscape']}
+      <Modal visible={!!dialog} transparent animationType={reduced ? 'none' : 'fade'} supportedOrientations={orientations}
         onRequestClose={() => choose(dialog?.buttons.find((button) => button.style === 'cancel'))}>
         <View style={[styles.overlay, { backgroundColor: theme.dialogOverlay }]}>
           <Glass overlay style={styles.dialog} accessibilityViewIsModal>

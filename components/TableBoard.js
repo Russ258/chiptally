@@ -50,7 +50,7 @@ function TableBoard({ game, players, width, height, userId, chipLeaderId, onGues
           const player = bySeat.get(index);
           return <React.Fragment key={index}>
             <View style={{ position: 'absolute', left, top, width: seatWidth, height: seatHeight }}>
-              {player ? <Seat player={player} compact={compact} narrow={seatWidth < 88}
+              {player ? <Seat player={player} compact={compact} narrow={seatWidth < 112} small={seatWidth < 88}
                 inHand={!!game.currentStreet} isDealer={game.dealerSeatIndex === index}
                 isSB={game.sbSeatIndex === index} isBB={game.bbSeatIndex === index}
                 isTurn={game.currentTurnSeatIndex === index} awarded={winners.includes(index)}
@@ -68,7 +68,7 @@ function TableBoard({ game, players, width, height, userId, chipLeaderId, onGues
             </View>}
           </React.Fragment>;
         })}
-        {dealer && <Dealer x={dealer.left + 4} y={dealer.top + 4} />}
+        {dealer && <Dealer x={dealer.left + 2} y={dealer.top} />}
         {!reduced && events.map(({ type, seat }) => {
           const pos = coords(seat);
           if (!pos) return null;
