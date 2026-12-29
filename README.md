@@ -4,7 +4,7 @@ Bookkeeping for in-person poker with physical cards and chips. The host declares
 
 ## Try the before-and-after demo
 
-Use Node 20.19+ and a Git checkout with history back to `5d5391d`. From the repo root, run
+Use Node 22.13+ and a Git checkout with history back to `5d5391d`. From the repo root, run
 
 ```sh
 npm ci
@@ -17,7 +17,7 @@ The demo compares the original screens from Git with your working tree. It uses 
 
 ## Development
 
-Use Node 20 or newer, then `npm ci`. Copy `.env.example` to `.env`, supply the Firebase app configuration, and enable anonymous authentication in the Firebase project. Start with `npm start` or `npm run web`.
+Use Node 22.13 or newer (Expo SDK 58), then `npm ci`. Copy `.env.example` to `.env`, supply the Firebase app configuration, and enable anonymous authentication in the Firebase project. Start with `npm start` or `npm run web`.
 
 Gameplay uses **whole chips**. The host can optionally show cash values by setting the price of a buy-in, which converts final player balances to whole cents at settlement. The app never moves money.
 

@@ -5,13 +5,7 @@
     "version": "1.1.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "icon": "./assets/app-icon.png",
-    "splash": {
-      "image": "./assets/chip-icon-transparent.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0E0F12"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.russ2122.chiptally",
@@ -27,7 +21,6 @@
         "foregroundImage": "./assets/chip-icon-transparent.png",
         "backgroundColor": "#0E0F12"
       },
-      "edgeToEdgeEnabled": true,
       "package": "com.russ2122.chiptally"
     },
     "web": {
@@ -46,6 +39,14 @@
     },
     "scheme": "chiptally",
     "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/chip-icon-transparent.png",
+          "imageWidth": 200,
+          "backgroundColor": "#0E0F12"
+        }
+      ],
       [
         "expo-screen-orientation",
         {

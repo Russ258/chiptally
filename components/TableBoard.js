@@ -89,7 +89,7 @@ export default React.memo(TableBoard);
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  pot: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  pot: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   celebration: { alignItems: 'center', maxWidth: 144 },
   prize: { width: 42, height: 38 },
   winner: { fontFamily: displayFont, fontSize: 17 },
