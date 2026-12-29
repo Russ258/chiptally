@@ -1,7 +1,8 @@
 const { createHash } = require('node:crypto');
 const { FieldValue, FieldPath } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
-const { redactIdentity,finalBalances,suggestedPayments,paymentKey,invitationKey,recentAuthentication } = require('./launchPolicy.cjs');
+const { redactIdentity,finalBalances,paymentKey,invitationKey,recentAuthentication } = require('./launchPolicy.cjs');
+const { settle } = require('./settlement.cjs');
 
 // Builds launch services with injectable Firebase dependencies for local integration tests.
 function createLaunchService({db,auth,bucket,now=Date.now}) {
@@ -50,9 +51,18 @@ function createLaunchService({db,auth,bucket,now=Date.now}) {
     const gameRef=db.doc(`games/${gameCode}`),snap=await gameRef.get();
     if (snap.data()?.hostUid!==uid) throw new HttpsError('permission-denied','Only the host can update the payment checklist.');
     const players=await gameRef.collection('players').get();
-    let rows;
-    try{rows=finalBalances(snap.data(),players.docs.map(p=>({id:p.id,...p.data()})));}catch(error){throw new HttpsError('failed-precondition',error.message);}
-    const payment=suggestedPayments(rows).find(p=>p.from===from && p.to===to);
+    const rate = snap.data().cashRate;
+    let payments;
+    try {
+      const rows = finalBalances(snap.data(), players.docs.map(p => ({ id: p.id, ...p.data() })));
+      payments = settle(rows, rate).payments;
+    } catch (error) {
+      throw new HttpsError('failed-precondition', error.message);
+    }
+    const payment = payments.find(p => p.from === from && p.to === to);
+    if (rate && payment?.amount !== request.data.cents) {
+      throw new HttpsError('failed-precondition', 'Refresh the cash settlement before marking paid.');
+    }
     if (!payment) throw new HttpsError('invalid-argument','This transfer is not in the final settlement.');
     await db.runTransaction(async tx=>{
       const ref=gameRef.collection('payments').doc(paymentKey(payment)),old=await tx.get(ref);

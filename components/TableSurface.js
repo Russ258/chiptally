@@ -1,21 +1,38 @@
 import React, { useId } from 'react';
-import Svg, { Defs, LinearGradient, RadialGradient, Stop, Ellipse, Rect, Pattern, Circle } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, RadialGradient, Stop, Pattern, Path, Rect } from 'react-native-svg';
 import { useTheme } from '../contexts/ThemeContext';
 
-// Draws the Midnight room's layered felt and bevelled rail with native SVG and theme-aware colors.
-export default function TableSurface({ oval = false }) {
+// Draw at actual dimensions to keep the inlay and weave consistent when the rail turns upright.
+function TableSurface({ width, height }) {
   const { theme } = useTheme();
-  const uniqueId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const feltId = `felt-${uniqueId}`;
-  const grainId = `grain-${uniqueId}`;
-  const railId = `rail-${uniqueId}`;
-  return <Svg width="100%" height="100%" viewBox="0 0 1000 600" preserveAspectRatio="none">
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const rim = Math.min(width, height) < 250 ? 9 : 13;
+  const ring = inset => ({
+    x: inset, y: inset, width: width - 2 * inset, height: height - 2 * inset,
+    rx: Math.min(width, height) / 2 - inset,
+  });
+  return <Svg width={width} height={height}>
     <Defs>
-      <RadialGradient id={feltId} cx="48%" cy="38%" r="75%"><Stop offset="0" stopColor={theme.feltLight} /><Stop offset="1" stopColor={theme.feltDark} /></RadialGradient>
-      <LinearGradient id={railId} x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor={theme.railLight} /><Stop offset="0.5" stopColor={theme.railDark} /><Stop offset="1" stopColor={theme.railLight} /></LinearGradient>
-      <Pattern id={grainId} width="7" height="7" patternUnits="userSpaceOnUse"><Circle cx="1" cy="2" r="0.6" fill={theme.feltSeam} opacity="0.2" /><Circle cx="5" cy="6" r="0.5" fill={theme.text} opacity="0.06" /></Pattern>
+      <RadialGradient id={id + 'cloth'} cx="50%" cy="45%" r="65%">
+        <Stop offset="0" stopColor={theme.feltLight} />
+        <Stop offset="1" stopColor={theme.feltDark} />
+      </RadialGradient>
+      <LinearGradient id={id + 'edge'} x1="0" y1="0" x2="0.1" y2="1">
+        <Stop offset="0" stopColor={theme.railLight} />
+        <Stop offset="0.25" stopColor={theme.railDark} />
+        <Stop offset="0.78" stopColor={theme.railDark} />
+        <Stop offset="1" stopColor={theme.railLight} />
+      </LinearGradient>
+      <Pattern id={id + 'weave'} width="4" height="4" patternUnits="userSpaceOnUse">
+        <Path d="M0 1L1 0M1 4L4 1M0 3L1 4M1 0L4 3" stroke={theme.text} opacity={0.045} strokeWidth={0.6} />
+      </Pattern>
     </Defs>
-    {oval ? <><Ellipse cx="500" cy="300" rx="475" ry="275" fill={`url(#${railId})`} /><Ellipse cx="500" cy="300" rx="463" ry="263" fill={`url(#${feltId})`} stroke={theme.feltSeam} strokeWidth="2" /><Ellipse cx="500" cy="300" rx="463" ry="263" fill={`url(#${grainId})`} /></>
-      : <Rect width="1000" height="600" rx="28" fill={`url(#${feltId})`} />}
+    <Rect {...ring(1)} fill={`url(#${id}edge)`} stroke={theme.feltSeam} />
+    <Rect {...ring(rim - 4)} fill={theme.background} stroke={theme.feltSeam} />
+    <Rect {...ring(rim)} fill={`url(#${id}cloth)`} stroke={theme.accentEdge} />
+    <Rect {...ring(rim + 1)} fill={`url(#${id}weave)`} />
+    <Rect {...ring(rim + 14)} fill="none" stroke={theme.feltSeam} />
   </Svg>;
 }
+
+export default React.memo(TableSurface);

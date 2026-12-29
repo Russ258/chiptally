@@ -171,20 +171,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     width: 20
   },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18
-  },
-  avatarPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  avatarInitial: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700'
-  },
   name: {
     flex: 1,
     fontSize: 15,

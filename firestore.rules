@@ -61,6 +61,12 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid
         && !request.resource.data.keys().hasAny(['resultsRecorded','resultsRecordedAt'])
+        && (!('cashRate' in request.resource.data) || (
+          request.resource.data.cashRate is map
+          && request.resource.data.cashRate.keys().hasOnly(['cents', 'chips', 'symbol'])
+          && validAmount(request.resource.data.cashRate.cents) && request.resource.data.cashRate.cents > 0
+          && validAmount(request.resource.data.cashRate.chips) && request.resource.data.cashRate.chips > 0
+          && request.resource.data.cashRate.symbol in ['$', '€', '£']))
         && (!('groupId' in request.resource.data) || request.resource.data.groupId == null || (exists(/databases/$(database)/documents/groups/$(request.resource.data.groupId)) && request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.members))
         && request.resource.data.status == 'lobby' && request.resource.data.pot == 0
         && request.resource.data.currentStreet == null && request.resource.data.currentTurnSeatIndex == null
@@ -68,7 +74,7 @@ service cloud.firestore {
       // Trusted members still execute betting transactions; completed sessions and host identity are immutable.
       allow update: if canReadTable(gameCode) && resource.data.status != 'complete'
         && request.resource.data.hostUid == resource.data.hostUid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['resultsRecorded','resultsRecordedAt','groupId'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['resultsRecorded','resultsRecordedAt','groupId','cashRate'])
         && (request.resource.data.status != 'complete'
           || (isHost(gameCode) && resource.data.currentTurnSeatIndex == null && resource.data.currentStreet == null && resource.data.pot == 0));
       allow delete: if false;

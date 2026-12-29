@@ -28,3 +28,31 @@ test('deletion requires a recent real sign-in and rejects expired or future time
   assert.equal(recentAuthentication({token:{auth_time:1200}},1100000),false);
   assert.equal(recentAuthentication({token:{auth_time:'1000'}},1100000),false);
 });
+
+test('the host checklist validates rounded cash pairs and rejects stale chip-only clients', async () => {
+  const { createLaunchService } = require('./launchService.cjs');
+  const docs = [-2, 1, 1].map((net, index) => ({
+    id: String(index), data: () => ({ totalBuyIn: 2, stack: 2 + net }),
+  }));
+  const game = {
+    get: async () => ({ data: () => ({ ...closed, hostUid: 'host', cashRate: { cents: 500, chips: 1000, symbol: '$' } }) }),
+    collection: () => ({ get: async () => ({ docs }), doc: key => key }),
+  };
+  const writes = [];
+  const db = {
+    doc: path => path.startsWith('games/') ? game : { get: async () => ({ exists: false }) },
+    runTransaction: fn => fn({ get: async () => ({ data: () => null }), set: (key, data) => writes.push({ key, data }) }),
+  };
+  const { markPayment } = createLaunchService({ db });
+  const mark = changes => markPayment({ auth: { uid: 'host' }, data: {
+    gameCode: 'TEST', from: '0', to: '1', paid: true, expectedPaid: false, ...changes,
+  } });
+  await assert.rejects(mark({}));
+  await assert.rejects(mark({ cents: 2 }));
+  await assert.rejects(mark({ cents: 1, to: '2' }));
+  await mark({ cents: 1 });
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].key, 'cash:0~1');
+  assert.equal(writes[0].data.amount, 1);
+  assert.equal(writes[0].data.unit, 'cents');
+});

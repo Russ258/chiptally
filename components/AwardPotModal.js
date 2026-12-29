@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { getDefaultRemainderSeat, splitPot, computeSidePots } from '../lib/pokerLogic';
@@ -29,7 +29,6 @@ function shortStackNote(sidePots, players) {
 // splits into a main pot plus one or more side pots, each with its own narrower eligible-winner list, and the host
 // picks winners layer by layer before confirming all of them at once.
 export default function AwardPotModal({
-  visible,
   error,
   pot,
   players,
@@ -44,23 +43,12 @@ export default function AwardPotModal({
   } = useTheme();
   const sidePots = computeSidePots(players);
   const [reviewing, setReviewing] = useState(false);
-  const [layerSelections, setLayerSelections] = useState([]);
-  useEffect(() => {
-    // Always reset on open *and* close: this component renders even while hidden, so leaving `reviewing` true
-    // after a confirmed award made the next hand's blind layers render the review step with no winners picked,
-    // and splitPot threw during render (white-screening the table on "Deal Next Hand").
-    setReviewing(false);
-    if (visible) {
-      setLayerSelections(sidePots.map(layer => ({
-        selectedIds: layer.eligibleSeatIndices.length === 1 ? players.filter(p => layer.eligibleSeatIndices.includes(p.seatIndex)).map(p => p.id) : [],
-        remainderSeat: null
-      })));
-    } else {
-      setLayerSelections([]);
-    }
-    // sidePots is derived fresh from `players` every render; only re-seed selections when the modal opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  // The table mounts this sheet for one award only. A new hand starts with fresh selections.
+  const [layerSelections, setLayerSelections] = useState(() => sidePots.map(layer => ({
+    selectedIds: layer.eligibleSeatIndices.length === 1
+      ? players.filter(p => layer.eligibleSeatIndices.includes(p.seatIndex)).map(p => p.id) : [],
+    remainderSeat: null,
+  })));
   const toggleWinner = (layerIndex, playerId) => {
     setLayerSelections(prev => prev.map((sel, i) => i !== layerIndex ? sel : {
       selectedIds: sel.selectedIds.includes(playerId) ? sel.selectedIds.filter(x => x !== playerId) : [...sel.selectedIds, playerId],
@@ -90,7 +78,7 @@ export default function AwardPotModal({
     });
     onConfirm(potAwards);
   };
-  return <Sheet visible={visible} title={reviewing ? 'Review payouts' : `Award pot · ${pot}`} onClose={() => {
+  return <Sheet visible title={reviewing ? 'Review payouts' : `Award pot · ${pot}`} onClose={() => {
     if (!busy) onCancel();
   }} footer={<Button label={reviewing ? 'Confirm & award chips' : 'Review payouts'} busy={busy} disabled={!allLayersHaveWinners} onPress={reviewing ? confirm : () => setReviewing(true)} />}>
       <Notice error message={error} />
@@ -212,29 +200,6 @@ export default function AwardPotModal({
     </Sheet>;
 }
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    padding: 24
-  },
-  // Bounded so the modal can never exceed the screen (critical on a short landscape phone); the button row is a
-  // sibling AFTER the flex-shrinking ScrollView rather than inside it, so Cancel/Award always stay on-screen and
-  // only the pot/winner list scrolls when there isn't room for everything.
-  modal: {
-    borderRadius: 10,
-    padding: 22,
-    maxHeight: '92%'
-  },
-  scrollArea: {
-    flexGrow: 0,
-    flexShrink: 1
-  },
-  title: {
-    fontSize: 19,
-    fontWeight: '700',
-    marginBottom: 4
-  },
   sidePotExplainer: {
     fontSize: 12,
     lineHeight: 17,
@@ -297,21 +262,4 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600'
   },
-  btnRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 18
-  },
-  cancelText: {
-    fontSize: 15
-  },
-  confirmBtn: {
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    borderRadius: 8
-  },
-  confirmText: {
-    fontWeight: '700'
-  }
 });

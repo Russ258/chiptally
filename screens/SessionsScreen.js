@@ -129,10 +129,6 @@ export default function SessionsScreen({
   </PhonePage>;
 }
 const styles = StyleSheet.create({
-  content: {
-    padding: 20,
-    paddingBottom: 40
-  },
   title: {
     fontSize: 32,
     marginBottom: 8

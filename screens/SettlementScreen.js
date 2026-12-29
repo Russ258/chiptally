@@ -1,5 +1,6 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, Text, Share } from 'react-native';
+import React, { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { View, Text, Share, Platform, StyleSheet } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from '@react-navigation/native';
 import { doc, getDoc, collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -11,11 +12,17 @@ import { checkChipConservation } from '../lib/pokerLogic';
 import { useDialog } from '../contexts/DialogContext';
 import { useAuth } from '../contexts/AuthContext';
 import { callLaunchService } from '../lib/social';
-import { calcSettlement, paymentKey } from '../lib/settlement';
+import {
+  balanceSummary, calcSettlement, cashRateText, orderedPayments, paymentAmount,
+  paymentKey, resultAmount, settlementRecap, transferWording,
+} from '../lib/settlement';
 import { recordSessionResult } from '../lib/leaderboard';
 import { listMyFriendships, sendFriendRequest } from '../lib/friendships';
+import Glass from '../components/Glass';
+import Icon from '../components/Icon';
+import { Arrival } from '../components/Motion';
 import Button from '../components/Button';
-import { PhonePage, PageHeading, Avatar, Metric, Notice } from '../components/PhoneUI';
+import { PhonePage, Avatar, Notice } from '../components/PhoneUI';
 import { monoFont, displayFont } from '../theme/fonts';
 
 // Presents confirmed final results and suggested transfers while preserving save retries.
@@ -44,7 +51,13 @@ export default function SettlementScreen({
     retry: retryLoad
   } = useLiveGame(gameCode);
   useSessionLink(user.uid, gameCode, players.some(player => player.id === user.uid));
-  const [allStatus,setAllStatus]=useState('idle'),[allAttempt,setAllAttempt]=useState(0),[paymentMarks,setPaymentMarks]=useState({}),[paymentLoaded,setPaymentLoaded]=useState(false),[paymentError,setPaymentError]=useState(''),[paymentAttempt,setPaymentAttempt]=useState(0),[paymentBusy,setPaymentBusy]=useState(null);
+  const [allStatus, setAllStatus] = useState('idle');
+  const [allAttempt, setAllAttempt] = useState(0);
+  const [paymentMarks, setPaymentMarks] = useState({});
+  const [paymentLoaded, setPaymentLoaded] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentAttempt, setPaymentAttempt] = useState(0);
+  const [paymentBusy, setPaymentBusy] = useState(null);
   const paymentBusyRef=useRef(false);
   const [saveStatus, setSaveStatus] = useState('idle');
   const [saveAttempt, setSaveAttempt] = useState(0);
@@ -55,12 +68,15 @@ export default function SettlementScreen({
   const [sentRequests, setSentRequests] = useState(new Set());
   const recordedRef = useRef(false);
   const fetchedFriendDataRef = useRef(false);
-  const {
-    net,
-    payments
-  } = calcSettlement(players);
-  // Resolves a participant name for the suggested transfer recap.
-  const nameOf = id => players.find(p => p.id === id)?.displayName || 'Unknown';
+  const rate = game?.cashRate;
+  const settlement = useMemo(() => {
+    if (!settlementReady) return null;
+    try {
+      return calcSettlement(players, rate);
+    } catch (error) {
+      return { error };
+    }
+  }, [settlementReady, players, rate]);
 
   // Resets per-session recording state when a different identity or game is opened.
   useEffect(() => {
@@ -92,27 +108,39 @@ export default function SettlementScreen({
 
   // Keeps the final payment checklist synced only while results are visible and waits for a server-confirmed snapshot.
   useFocusEffect(useCallback(()=>{
-    if(!settlementReady)return;
+    if (!settlement?.payments?.length) return;
     setPaymentLoaded(false);setPaymentError('');
     return onSnapshot(collection(db,'games',gameCode,'payments'),{includeMetadataChanges:true},snapshot=>{
       setPaymentMarks(Object.fromEntries(snapshot.docs.map(doc=>[doc.id,doc.data()])));
       setPaymentLoaded(!snapshot.metadata.fromCache);
     },error=>{setPaymentError('The payment checklist could not sync. Try again when connected.');setPaymentLoaded(false);});
-  },[settlementReady,gameCode,paymentAttempt]));
+  }, [settlement?.payments?.length, gameCode, paymentAttempt]));
 
   // Changes only the host's paid checklist and relies on the backend to validate the exact final transfer.
-  const togglePayment=async(payment)=>{
-    if(paymentBusyRef.current)return;paymentBusyRef.current=true;const key=paymentKey(payment);setPaymentBusy(key);setPaymentError('');
-    const paid=paymentMarks[key]?.paid===true;
-    try{await callLaunchService('markSettlementPayment',{gameCode,from:payment.from,to:payment.to,paid:!paid,expectedPaid:paid});}
-    catch(error){setPaymentError(error.message);}
-    finally{paymentBusyRef.current=false;setPaymentBusy(null);}
+  const togglePayment = async payment => {
+    if (paymentBusyRef.current || !paymentLoaded) return;
+    paymentBusyRef.current = true;
+    const key = paymentKey(payment);
+    setPaymentBusy(key);
+    setPaymentError('');
+    const paid = paymentMarks[key]?.paid === true;
+    try {
+      await callLaunchService('markSettlementPayment', {
+        gameCode, from: payment.from, to: payment.to, paid: !paid, expectedPaid: paid,
+        ...(rate && { cents: payment.amount }),
+      });
+    } catch (error) {
+      setPaymentError(error.message);
+    } finally {
+      paymentBusyRef.current = false;
+      setPaymentBusy(null);
+    }
   };
 
   // Figures out who's already connected (any status) and who else at this table could be added as a friend —
   // real accounts only, one shared friendships query instead of a point-read per other player.
   useEffect(() => {
-    if (!settlementReady || fetchedFriendDataRef.current || !user || players.length === 0) return;
+    if (!settlementReady || fetchedFriendDataRef.current || !user || user.isAnonymous || players.length === 0) return;
     fetchedFriendDataRef.current = true;
     (async () => {
       try {
@@ -149,139 +177,138 @@ export default function SettlementScreen({
     }
   };
 
-  // Builds a plain-text "who owes who" recap and hands it to the native share sheet (text, email, etc).
-  const handleShare = () => {
-    const lines = [`ChipTally — Game #${gameCode}`];
-    players.forEach(p => {
-      const n = net[p.id] || 0;
-      lines.push(`${p.displayName}: ${n >= 0 ? '+' : ''}${n}`);
-    });
-    lines.push('');
-    if (payments.length === 0) {
-      lines.push('No transfers needed.');
-    } else {
-      payments.forEach(p => lines.push(`${nameOf(p.from)} pays ${nameOf(p.to)} ${p.amount.toFixed(0)} units${paymentLoaded && paymentMarks[paymentKey(p)]?.paid ? ' · marked paid by host' : ''}`));
+  const goHome = () => navigation.navigate('Home');
+  if (loadError || !game) return <LoadState error={loadError} onRetry={retryLoad} onHome={goHome} />;
+  if (!gameConfirmed || !playersConfirmed) return <LoadState message="Confirming final balances…" onHome={goHome} />;
+  if (game.status !== 'complete') return <LoadState error title="Session has not ended" homeLabel="Return to table"
+    onHome={() => navigation.replace('GameTable', { gameCode })} />;
+  if (game.pot !== 0 || game.currentStreet || game.currentTurnSeatIndex != null) {
+    return <LoadState error title="Hand still open" message={`Pot ${game.pot} chips · Finish the hand before settling.`} onRetry={retryLoad} onHome={goHome} />;
+  }
+  if (!settlementReady) return <LoadState error title="Totals don’t balance" message={balanceSummary(players)} onRetry={retryLoad} onHome={goHome} />;
+  if (settlement.error) return <LoadState error={settlement.error} title="Payments unavailable" message={settlement.error.message} onRetry={retryLoad} onHome={goHome} />;
+
+  const { results, rounded } = settlement;
+  const marks = paymentLoaded ? paymentMarks : {};
+  const payments = orderedPayments(settlement.payments, user.uid, marks);
+  const names = Object.fromEntries(players.map(p => [p.id, p.displayName]));
+  const handleShare = async () => {
+    const message = settlementRecap(gameCode, { results, payments, rounded }, marks, rate);
+    try {
+      if (Platform.OS === 'web' && !navigator.share) {
+        if (!await Clipboard.setStringAsync(message)) throw new Error('Clipboard unavailable.');
+        alert('Recap copied', 'Paste the payments and results into your group chat.');
+      } else {
+        await Share.share({ message });
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') alert('Could not share', error.message);
     }
-    Share.share({
-      message: lines.join('\n')
-    }).catch(e => alert('Could not share', e.message));
   };
-  if (loadError || !game) return <LoadState error={loadError} onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
-  if (game.status !== 'complete') return <LoadState error={new Error('This session has not ended yet.')} onHome={() => navigation.replace('GameTable', {
-    gameCode
-  })} />;
-  if (!gameConfirmed || !playersConfirmed) return <LoadState message="Confirming final balances…" onHome={() => navigation.navigate('Home')} />;
-  if (!settlementReady) return <LoadState error={new Error('The final stacks and buy-ins do not balance. Payments are unavailable until this is resolved.')} onRetry={retryLoad} onHome={() => navigation.navigate('Home')} />;
-  const me = players.find(p => p.id === user.uid);
-  const myNet = me ? net[me.id] || 0 : 0;
-  return <PhonePage footer={<><Button label="Back to Home" onPress={() => navigation.popTo('Home')} /><Button variant="secondary" label="Share results" onPress={handleShare} /></>}>
-    <PageHeading eyebrow={`TABLE ${gameCode} · ${game.currentHandNumber} ${game.currentHandNumber === 1 ? 'HAND' : 'HANDS'}`} title="That’s a wrap" detail="Final stacks confirmed. Here’s how everyone finished." />
-    {me && <View style={{
-      padding: 24,
-      borderRadius: 20,
-      backgroundColor: theme.surface,
-      marginBottom: 24,
-      gap: 14
-    }}><View style={{
-        flexDirection: 'row',
-        gap: 12,
-        alignItems: 'center'
-      }}><Avatar name={me.displayName} photoURL={me.photoURL} size={44} /><Text style={{
-          color: theme.text,
-          fontFamily: displayFont,
-          fontSize: 21
-        }}>You finished</Text></View><Text style={{
-        fontFamily: monoFont,
-        fontSize: 44,
-        color: myNet < 0 ? theme.red : myNet > 0 ? theme.green : theme.text
-      }}>{myNet >= 0 ? '+' : ''}{myNet}</Text><View style={{
-        flexDirection: 'row',
-        gap: 20
-      }}><Metric label="Total buy-in" value={me.totalBuyIn} /><Metric label="Final stack" value={me.stack} /></View></View>}
-    <Notice message={saveStatus === 'saving' ? 'Saving your result…' : saveStatus === 'saved' ? 'Your result is saved.' : null} />
-    {saveStatus === 'error' && <><Notice error message="Your result could not be saved." /><Button variant="secondary" label="Retry saving result" onPress={() => setSaveAttempt(n => n + 1)} /></>}
-    <Notice message={game.resultsRecorded || allStatus==='saved'?'Everyone’s result is saved, including players who closed the app.':allStatus==='saving'?'Saving results for everyone…':null} />
-    {allStatus==='error' && !game.resultsRecorded && <><Notice error message="Your own result can still save here. Saving everyone’s results needs a connection to the launch service." /><Button variant="secondary" label="Retry saving everyone’s results" onPress={()=>setAllAttempt(value=>value+1)} /></>}
-    <View style={{
-      flexDirection: 'row',
-      gap: 10,
-      marginBottom: 24
-    }}><Button style={{
-        flex: 1
-      }} variant="secondary" label="Session stats" onPress={() => navigation.navigate('SessionStats', {
-        gameCode
-      })} /><Button style={{
-        flex: 1
-      }} variant="secondary" label="Hand history" onPress={() => navigation.navigate('HandHistory', {
-        gameCode
-      })} /></View>
-    <Text style={{
-      color: theme.text,
-      fontFamily: displayFont,
-      fontSize: 23,
-      marginBottom: 8
-    }}>Suggested transfers</Text><Text style={{
-      color: theme.textSecondary,
-      fontSize: 14,
-      lineHeight: 21,
-      marginBottom: 18
-    }}>One way to balance the final results. The host can mark agreed transfers paid; this checklist does not move money.</Text>
-    {!!payments.length && <Notice message={paymentLoaded?`${payments.filter(p=>paymentMarks[paymentKey(p)]?.paid===true).length}/${payments.length} transfers marked paid${game.hostUid===user.uid?' · you manage this checklist':''}`:'Connecting to the payment checklist…'} />}
-    <Notice error message={paymentError} />{paymentError&&<Button variant="secondary" label="Retry checklist" onPress={()=>setPaymentAttempt(value=>value+1)} />}
-    {payments.length ? payments.map((p, i) => <View key={i} style={{
-      padding: 18,
-      borderRadius: 16,
-      backgroundColor: theme.surface,
-      marginBottom: 10,
-      gap: 12
-    }}><Text style={{
-        color: theme.text,
-        fontFamily: displayFont,
-        fontSize: 18
-      }}>{nameOf(p.from)} → {nameOf(p.to)}</Text><Text style={{
-        color: theme.accent,
-        fontFamily: monoFont,
-        fontSize: 28
-      }}>{p.amount}</Text>{paymentLoaded && <Notice message={paymentMarks[paymentKey(p)]?.paid?'Marked paid by host':'Awaiting payment'} />}{game.hostUid===user.uid && <Button variant="secondary" label={paymentMarks[paymentKey(p)]?.paid?'Undo paid mark':'Mark paid'} busy={paymentBusy===paymentKey(p)} disabled={!paymentLoaded||!!paymentBusy} onPress={()=>paymentMarks[paymentKey(p)]?.paid?alert('Undo paid mark?','This puts the transfer back on the unpaid checklist.',[{text:'Keep paid',style:'cancel'},{text:'Undo mark',onPress:()=>togglePayment(p)}]):togglePayment(p)} />}</View>) : <Notice message="No transfers needed — everyone finished even." />}
-    <Text style={{
-      color: theme.text,
-      fontFamily: displayFont,
-      fontSize: 23,
-      marginTop: 22,
-      marginBottom: 16
-    }}>Everyone’s result</Text>
-    {[...players].sort((a, b) => (net[b.id] || 0) - (net[a.id] || 0)).map(p => <View key={p.id} style={{
-      backgroundColor: p.id === user.uid ? theme.accentSoft : theme.surface,
-      padding: 16,
-      borderRadius: 16,
-      marginBottom: 10,
-      gap: 14
-    }}><View style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12
-      }}><Avatar name={p.displayName} photoURL={p.photoURL} /><View style={{
-          flex: 1
-        }}><Text style={{
-            color: theme.text,
-            fontFamily: displayFont,
-            fontSize: 17
-          }}>{p.displayName}{p.id === user.uid ? ' · you' : ''}</Text></View><Text style={{
-          fontFamily: monoFont,
-          fontSize: 20,
-          color: net[p.id] < 0 ? theme.red : net[p.id] > 0 ? theme.green : theme.text
-        }}>{net[p.id] >= 0 ? '+' : ''}{net[p.id] || 0}</Text></View><View style={{
-        flexDirection: 'row',
-        justifyContent: 'space-between'
-      }}><Text style={{
-          color: theme.textSecondary
-        }}>Buy-in <Text style={{
-            fontFamily: monoFont
-          }}>{p.totalBuyIn}</Text></Text><Text style={{
-          color: theme.textSecondary
-        }}>Final <Text style={{
-            fontFamily: monoFont
-          }}>{p.stack}</Text></Text></View>{!user.isAnonymous && addableAccounts.has(p.id) && !connectedUids.has(p.id) && !sentRequests.has(p.id) && p.id !== user.uid && <Button variant="secondary" label={`Add ${p.displayName} as friend`} onPress={() => handleAddFriend(p.id)} />}{sentRequests.has(p.id) && <Notice message="Friend request sent" />}</View>)}
-    <Notice message={`All chips accounted for · Buy-ins ${players.reduce((n, p) => n + p.totalBuyIn, 0)} = final stacks ${players.reduce((n, p) => n + p.stack, 0)}.`} />
+  const paidCount = payments.filter(payment => marks[paymentKey(payment)]?.paid).length;
+  return <PhonePage footer={<View style={styles.row}>
+    <Button icon="share" label="Share results" style={{ flex: 2 }} onPress={handleShare} />
+    <Button variant="secondary" label="Home" style={{ flex: 1 }} onPress={() => navigation.popTo('Home')} />
+  </View>}>
+    <Text style={[styles.caption, { color: theme.accent }]}>
+      TABLE {gameCode}  ·  {game.currentHandNumber} {game.currentHandNumber === 1 ? 'HAND' : 'HANDS'}
+    </Text>
+    <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Who pays whom</Text>
+    <View style={[styles.row, { marginBottom: 20, flexWrap: 'wrap' }]}>
+      {rate && <Text style={[styles.meta, { color: theme.textSecondary }]}>
+        {cashRateText(rate)}
+      </Text>}
+      {!!payments.length && paymentLoaded && <Text accessibilityLiveRegion="polite"
+        style={[styles.meta, { color: paidCount === payments.length ? theme.green : theme.textSecondary }]}>
+        {paidCount}/{payments.length} paid
+      </Text>}
+    </View>
+    {payments.map((payment, index) => {
+      const key = paymentKey(payment);
+      const mine = payment.from === user.uid || payment.to === user.uid;
+      const paid = marks[key]?.paid === true;
+      const toggle = () => togglePayment(payment);
+      const [amount, chips] = paymentAmount(payment, rate, rounded).split(' · ');
+      const highlight = mine && !paid;
+      return <Arrival key={key} delay={Math.min(index, 3) * 55}>
+        <Glass accent={highlight} style={styles.card}>
+          <View style={styles.row}>
+            <Text style={[styles.sentence, { color: mine ? theme.accent : theme.text }]}>
+              {transferWording(payment, names, user.uid)}
+            </Text>
+            <Arrival change={paid} y={4} style={styles.status}>
+              {paid && <Icon name="check" size={16} color={theme.green} />}
+              <Text style={{ fontWeight: '600', fontSize: 13, color: paid ? theme.green : theme.textSecondary }}>
+                {!paymentLoaded ? 'Checking…' : paid ? 'Paid' : 'Unpaid'}
+              </Text>
+            </Arrival>
+          </View>
+          <View style={[styles.row, { flexWrap: 'wrap' }]}>
+            <View style={{ flexGrow: 1, flexShrink: 1, gap: 3 }}>
+              <Text style={[styles.amount, { color: paid ? theme.textSecondary : theme.text }]}>{amount}</Text>
+              {!!chips && <Text style={[styles.meta, { color: theme.textSecondary }]}>{chips}</Text>}
+            </View>
+            {game.hostUid === user.uid && <Button variant="secondary" label={paid ? 'Undo paid mark' : 'Mark paid'}
+              style={styles.mark} busy={paymentBusy === key} disabled={!paymentLoaded || !!paymentBusy}
+              onPress={() => paid ? alert('Undo paid mark?', 'This puts the transfer back on the unpaid checklist.', [
+                { text: 'Keep paid', style: 'cancel' }, { text: 'Undo mark', onPress: toggle },
+              ]) : toggle()} />}
+          </View>
+        </Glass>
+      </Arrival>;
+    })}
+    <Notice message={payments.length ? 'The host tracks payments. Pay outside the app.' : 'No transfers needed.'} />
+    {rounded && <Notice message="Cash nets are rounded to the cent. Approximate chip equivalents are marked ≈. Final stacks are exact." />}
+    <Notice error message={paymentError} />
+    {!!paymentError && <Button variant="secondary" label="Retry checklist" onPress={() => setPaymentAttempt(n => n + 1)} />}
+
+    <Text style={[styles.heading, { color: theme.text }]}>Final results</Text>
+    <Glass style={{ paddingHorizontal: 16 }}>
+      {results.map((p, index) => <View key={p.id} style={[styles.resultRow, {
+        borderTopWidth: index ? 1 : 0, borderColor: theme.border,
+      }]}>
+        <View style={styles.row}>
+          <Avatar name={p.displayName} photoURL={p.photoURL} size={30} />
+          <Text style={{ flex: 1, fontFamily: displayFont, fontSize: 17, color: p.id === user.uid ? theme.accent : theme.text }}>
+            {p.displayName}{p.id === user.uid ? ' · You' : ''}
+          </Text>
+        </View>
+        <Text style={[styles.result, { color: p.net < 0 ? theme.red : p.net > 0 ? theme.green : theme.text }]}>
+          {resultAmount(p.net, p.cents, rate)}
+        </Text>
+        <Text style={{ fontFamily: monoFont, color: theme.textSecondary }}>Buy-in {p.totalBuyIn} · Final stack {p.stack}</Text>
+        {!user.isAnonymous && addableAccounts.has(p.id) && !connectedUids.has(p.id) && !sentRequests.has(p.id) &&
+          <Button variant="secondary" label={`Add ${p.displayName} as friend`} onPress={() => handleAddFriend(p.id)} />}
+        {sentRequests.has(p.id) && <Notice message="Friend request sent" />}
+      </View>)}
+    </Glass>
+    <Text style={[styles.meta, { color: theme.textSecondary, marginVertical: 14 }]}>{balanceSummary(players)}</Text>
+    <View style={styles.row}>
+      <Button style={{ flex: 1 }} variant="secondary" label="Session stats" onPress={() => navigation.navigate('SessionStats', { gameCode })} />
+      <Button style={{ flex: 1 }} variant="secondary" label="Hand history" onPress={() => navigation.navigate('HandHistory', { gameCode })} />
+    </View>
+    {saveStatus === 'error' && !game.resultsRecorded && allStatus !== 'saved' && <>
+      <Notice error message="Your result could not be saved." />
+      <Button variant="secondary" label="Retry saving result" onPress={() => setSaveAttempt(n => n + 1)} />
+    </>}
+    {allStatus === 'error' && !game.resultsRecorded ? <>
+      <Notice error message="Could not save everyone’s results. Check your connection and retry." />
+      <Button variant="secondary" label="Retry saving everyone’s results" onPress={() => setAllAttempt(n => n + 1)} />
+    </> : <Notice message={game.resultsRecorded || allStatus === 'saved' ? 'Everyone’s results are saved.' : 'Saving results…'} />}
   </PhonePage>;
 }
+
+const styles = StyleSheet.create({
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  caption: { fontFamily: monoFont, fontSize: 12, letterSpacing: 1.5 },
+  title: { fontFamily: displayFont, fontSize: 34, letterSpacing: -0.7, marginVertical: 8 },
+  meta: { fontFamily: monoFont, fontSize: 13 },
+  card: { padding: 18, marginBottom: 12, gap: 16 },
+  sentence: { fontFamily: displayFont, fontSize: 21, flexShrink: 1 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  amount: { fontFamily: monoFont, fontSize: 28, fontWeight: '700', letterSpacing: -1 },
+  mark: { minHeight: 44, paddingVertical: 8, paddingHorizontal: 12 },
+  heading: { fontFamily: displayFont, fontSize: 24, marginTop: 14, marginBottom: 12 },
+  resultRow: { paddingVertical: 16, gap: 7 },
+  result: { fontFamily: monoFont, fontSize: 18, fontWeight: '700' },
+});

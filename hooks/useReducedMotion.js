@@ -1,14 +1,23 @@
-import { useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { AccessibilityInfo } from 'react-native';
 
-// Tracks the device accessibility preference so screen and sheet transitions respect reduced motion.
-export function useReducedMotion() {
-  const [reduced,setReduced]=useState(false);
+const ReducedMotion = createContext(true);
+
+// One subscription for the whole table. Stay still until the device preference is known.
+export function MotionProvider({ children }) {
+  const [reduced, setReduced] = useState(true);
   useEffect(() => {
-    let active=true;
-    AccessibilityInfo.isReduceMotionEnabled().then(value => {if(active)setReduced(value);}).catch(() => {});
-    const subscription=AccessibilityInfo.addEventListener('reduceMotionChanged',setReduced);
-    return () => {active=false;subscription.remove();};
-  },[]);
-  return reduced;
+    let pending = true;
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
+      pending = false;
+      setReduced(value);
+    });
+    AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (pending) setReduced(value);
+    }).catch(() => {});
+    return () => { pending = false; subscription?.remove(); };
+  }, []);
+  return <ReducedMotion.Provider value={reduced}>{children}</ReducedMotion.Provider>;
 }
+
+export const useReducedMotion = () => useContext(ReducedMotion);

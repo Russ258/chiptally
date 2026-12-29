@@ -1,35 +1,34 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { View, Text, TextInput, Pressable, Image, ScrollView, KeyboardAvoidingView, Platform, StyleSheet, Clipboard } from 'react-native';
+import { View, Text, TextInput, Pressable, Image, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../contexts/ThemeContext';
 import { avatarColorFor } from '../lib/avatarColor';
+import Glass from './Glass';
+import Icon from './Icon';
 import Button from './Button';
 import { displayFont, monoFont } from '../theme/fonts';
 
 // Gives portrait screens a consistent phone layout, keyboard behavior, and safe bottom spacing.
-export function PhonePage({
-  children,
-  footer,
-  scroll = true
-}) {
-  const {
-    theme
-  } = useTheme();
+export function PhonePage({ children, footer }) {
+  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{
-    flex: 1,
-    backgroundColor: theme.background
-  }}>
-    {scroll ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, {
-      paddingBottom: footer ? 24 : Math.max(24, insets.bottom + 16)
-    }]}>{children}</ScrollView> : <View style={[styles.page, {
-      flex: 1
-    }]}>{children}</View>}
-    {footer && <View style={[styles.footer, {
-      borderTopColor: theme.border,
-      backgroundColor: theme.surface,
-      paddingBottom: Math.max(12, insets.bottom)
-    }]}>{footer}</View>}
+  const [dockHeight, setDockHeight] = useState(0);
+  const bottom = Math.max(10, insets.bottom);
+  return <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    style={{ flex: 1, backgroundColor: theme.background }}>
+    <View style={{ flex: 1 }}>
+      <LinearGradient pointerEvents="none" colors={[theme.background, theme.surface, theme.background]}
+        style={StyleSheet.absoluteFill} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, {
+        paddingBottom: bottom + 16 + (footer ? dockHeight : 0),
+      }]}>{children}</ScrollView>
+      {footer && <Glass overlay style={[styles.footer, { bottom }]}
+        onLayout={event => setDockHeight(event.nativeEvent.layout.height)}>
+        {footer}
+      </Glass>}
+    </View>
   </KeyboardAvoidingView>;
 }
 // Renders a readable screen heading and a short supporting sentence.
@@ -46,6 +45,7 @@ export function PageHeading({
     gap: 8
   }}>{eyebrow && <Text style={{
       color: theme.accent,
+      fontFamily: monoFont,
       fontSize: 12,
       letterSpacing: 1
     }}>{eyebrow}</Text>}<Text accessibilityRole="header" style={{
@@ -185,12 +185,13 @@ export function CopyCode({
   const [copied, setCopied] = useState(false),
     [error, setError] = useState(false);
   // Writes the supplied code without reading or replacing any other app data.
-  const copy = () => {
+  const copy = async () => {
     try {
-      Clipboard.setString(code);
-      setCopied(true);
-      setError(false);
+      const success = await Clipboard.setStringAsync(code);
+      setCopied(success);
+      setError(!success);
     } catch (_) {
+      setCopied(false);
       setError(true);
     }
   };
@@ -204,39 +205,35 @@ export function BottomNav({
   const {
     theme
   } = useTheme();
-  return <View style={{
-    flexDirection: 'row',
-    gap: 8
-  }}>{['Home', 'Sessions', 'Friends'].map(name => <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{
-      selected: active === name
-    }} onPress={() => {
-      if (active !== name) navigation.popTo(name);
-    }} style={{
-      flex: 1,
-      minHeight: 52,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8
-    }}><View style={{
-        width: 24,
-        height: 2,
-        borderRadius: 1,
-        backgroundColor: active === name ? theme.accent : theme.surface
-      }} /><Text style={{
-        color: active === name ? theme.accent : theme.textSecondary,
-        fontFamily: displayFont,
-        fontSize: 15
-      }}>{name}</Text></Pressable>)}</View>;
+  return <View style={{ flexDirection: 'row' }}>
+    {Object.entries({ Home: 'home', Sessions: 'history', Friends: 'friends' }).map(([name, icon]) => {
+      const selected = active === name;
+      const color = selected ? theme.accent : theme.textSecondary;
+      return <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name}
+        accessibilityState={{ selected }} onPress={() => { if (!selected) navigation.popTo(name); }}
+        style={[styles.tab, selected && { backgroundColor: theme.accentSoft }]}>
+        <Icon name={icon} color={color} />
+        <Text style={{ color, fontFamily: displayFont, fontSize: 13 }}>{name}</Text>
+      </Pressable>;
+    })}
+  </View>;
 }
 const styles = StyleSheet.create({
+  tab: { flex: 1, minHeight: 54, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 3 },
   page: {
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     padding: 20,
     paddingTop: 24,
     gap: 0
   },
   footer: {
-    padding: 16,
-    borderTopWidth: 1,
+    position: 'absolute',
+    padding: 7,
+    maxWidth: 624,
+    alignSelf: 'center',
+    width: '94%',
     gap: 10
   },
   input: {

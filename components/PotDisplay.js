@@ -1,46 +1,35 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, Image, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
-import { monoFont } from '../theme/fonts';
+import { Arrival } from './Motion';
+import { displayFont, monoFont } from '../theme/fonts';
 
-const STREET_LABELS = { preflop: 'Pre-Flop', flop: 'Flop', turn: 'Turn', river: 'River' };
-
-// Shows the pot and betting street with a quiet, high-contrast amount on the felt table.
-export default function PotDisplay({ pot, street, currentBetToMatch, compact = false, inline = false, table = false }) {
+export default function PotDisplay({ pot, currentBetToMatch, compact }) {
   const { theme } = useTheme();
-  return (
-    <View style={[styles.container,inline&&{flexDirection:'row',gap:12,flexWrap:'wrap'}]}>
-      <Text style={[styles.potLabel, { color: theme.textSecondary }]}>POT</Text>
-      <Text
-        style={[
-          styles.potAmount,
-          compact && { fontSize: 32, lineHeight: 38, textShadowRadius: 0 },
-          {
-            color: table ? theme.text : theme.accent,
-            fontFamily: monoFont,
-            textShadowColor: theme.accent,
-            ...(table ? {textShadowRadius:0,fontSize:compact?28:38,lineHeight:compact?32:44} : {}),
-          },
-        ]}
-      >
-        {table ? pot : `${pot}`}
+  const digits = String(pot).length;
+  const withChips = pot > 0 && digits <= 5;
+  // DM Mono glyphs occupy 0.6 em. Reserve the stack image's space before sizing the amount.
+  const available = withChips ? 88 : 144;
+  const size = Math.min(compact ? 34 : 46, Math.floor(available / (0.6 * digits)));
+  return <View style={styles.container}>
+    <Text style={[styles.label, { color: theme.textSecondary }]}>POT</Text>
+    <Arrival change={pot} y={-5} style={styles.line}>
+      {withChips && <Image source={require('../assets/chip-stack.png')} resizeMode="contain"
+        style={{ width: compact ? 36 : 48, height: compact ? 31 : 43 }} />}
+      <Text style={[styles.amount, { color: theme.text, fontSize: size, lineHeight: compact ? 36 : 51 }]}>
+        {pot}
       </Text>
-      {street && <Text style={[styles.street, { color: theme.textSecondary }]}>{STREET_LABELS[street] || street}</Text>}
-      {!!currentBetToMatch && (
-        <Text style={[styles.betToMatch, { color: theme.badgeBB, fontFamily: monoFont }]}>
-          Bet to match {currentBetToMatch}
-        </Text>
-      )}
-    </View>
-  );
+    </Arrival>
+    {!!currentBetToMatch && <Text style={[styles.match, { color: theme.textSecondary }]}>
+      {currentBetToMatch} to match
+    </Text>}
+  </View>;
 }
 
 const styles = StyleSheet.create({
-  container: { alignItems: 'center', justifyContent: 'center' },
-  potLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 2 },
-  potAmount: {
-    fontSize: 46, fontWeight: '800', lineHeight: 50, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 12,
-  },
-  street: { fontSize: 12, marginTop: 1, fontWeight: '600' },
-  betToMatch: { fontSize: 13, marginTop: 6, fontWeight: '700' },
+  container: { alignItems: 'center', width: 144, justifyContent: 'center' },
+  line: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  label: { fontFamily: displayFont, fontSize: 12, lineHeight: 16, letterSpacing: 2.5 },
+  amount: { fontFamily: monoFont, letterSpacing: -1, includeFontPadding: false },
+  match: { fontFamily: monoFont, fontSize: 12, lineHeight: 16 },
 });

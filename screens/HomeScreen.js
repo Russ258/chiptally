@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, Pressable, Switch, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Switch, StyleSheet, useWindowDimensions } from 'react-native';
 import { serverTimestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { parseChipAmount, parseChipDenominations } from '../lib/amounts';
+import { parseCashRate } from '../lib/settlement';
 import { useAuth } from '../contexts/AuthContext';
 import { saveProfile } from '../lib/profile';
 import { useTheme } from '../contexts/ThemeContext';
@@ -10,10 +11,13 @@ import { createGameWithCode } from '../lib/gameCode';
 import { buildPlayerDoc } from '../lib/players';
 import { DEFAULT_SEAT_COUNT, DEFAULT_SMALL_BLIND, DEFAULT_BIG_BLIND, DEFAULT_BUY_IN, DEFAULT_STRADDLE_MULTIPLIER, DEFAULT_CHIP_DENOM_MULTIPLIERS } from '../lib/constants';
 import { monoFont, displayFont } from '../theme/fonts';
+import Wordmark from '../components/Wordmark';
 import Button from '../components/Button';
 import { PhonePage, PageHeading, Field, Segments, Notice, BottomNav } from '../components/PhoneUI';
 import { useMySessions } from '../hooks/useMySessions';
 import { rememberSession, sessionRoute } from '../lib/sessions';
+import Glass from '../components/Glass';
+import { Arrival } from '../components/Motion';
 import ChipLogo from '../components/ChipLogo';
 
 // Presents the phone home screen and the first step of a new table's setup.
@@ -34,15 +38,20 @@ export default function HomeScreen({
     error,
     retry
   } = useMySessions(user.uid);
+  const { height } = useWindowDimensions();
+  const short = height < 700;
   const open = sessions.filter(s => s.status !== 'complete');
   const [mode, setMode] = useState('idle');
   const [group,setGroup]=useState(null);
-  useEffect(()=>{if(route.params?.groupId){setGroup({id:route.params.groupId,name:route.params.groupName});setMode('create');navigation.setParams({groupId:undefined,groupName:undefined});}},[route.params?.groupId,route.params?.groupName,navigation]);
+  useEffect(()=>{if(route.params?.groupId){setCashEnabled(false);setGroup({id:route.params.groupId,name:route.params.groupName});setMode('create');navigation.setParams({groupId:undefined,groupName:undefined});}},[route.params?.groupId,route.params?.groupName,navigation]);
   const [hostName, setHostName] = useState(user.displayName || '');
   const [seatCount, setSeatCount] = useState(DEFAULT_SEAT_COUNT);
   const [smallBlind, setSmallBlind] = useState(String(DEFAULT_SMALL_BLIND));
   const [bigBlind, setBigBlind] = useState(String(DEFAULT_BIG_BLIND));
   const [buyIn, setBuyIn] = useState(String(DEFAULT_BUY_IN));
+  const [cashEnabled, setCashEnabled] = useState(false);
+  const [cashAmount, setCashAmount] = useState('');
+  const [symbol, setSymbol] = useState('$');
   const [straddleEnabled, setStraddleEnabled] = useState(false);
   const [straddleAmount, setStraddleAmount] = useState(String(DEFAULT_BIG_BLIND * DEFAULT_STRADDLE_MULTIPLIER));
   const [chipDenoms, setChipDenoms] = useState(DEFAULT_CHIP_DENOM_MULTIPLIERS.map(m => m * DEFAULT_BIG_BLIND).join(', '));
@@ -66,6 +75,9 @@ export default function HomeScreen({
     setStraddleEnabled(lastSetup.straddleEnabled);
     setStraddleAmount(lastSetup.straddleAmount);
     setChipDenoms(lastSetup.chipDenoms);
+    setCashEnabled(!!lastSetup.cashEnabled);
+    setCashAmount(lastSetup.cashAmount || '');
+    setSymbol(lastSetup.symbol || '$');
   };
   // Keeps a new player's chosen name on their profile without overwriting an existing name.
   const adoptNameIfUnset = async name => {
@@ -86,7 +98,7 @@ export default function HomeScreen({
       });
       return;
     }
-    let sb, bb, buyInAmt, straddleAmt, chipDenominations;
+    let cashRate, sb, bb, buyInAmt, straddleAmt, chipDenominations;
     try {
       sb = parseChipAmount(smallBlind, {
         label: 'Small blind'
@@ -97,6 +109,7 @@ export default function HomeScreen({
       buyInAmt = parseChipAmount(buyIn, {
         label: 'Buy-in'
       });
+      if (cashEnabled) cashRate = parseCashRate(cashAmount, symbol, buyInAmt);
       straddleAmt = straddleEnabled ? parseChipAmount(straddleAmount, {
         label: 'Straddle'
       }) : 0;
@@ -122,6 +135,7 @@ export default function HomeScreen({
         smallBlind: sb,
         bigBlind: bb,
         defaultBuyIn: buyInAmt,
+        ...(cashRate && { cashRate }),
         straddleEnabled,
         straddleAmount: straddleEnabled ? straddleAmt : 0,
         chipDenominations: chipDenominations.sort((a, b) => a - b),
@@ -142,24 +156,11 @@ export default function HomeScreen({
       }));
       await adoptNameIfUnset(hostName.trim());
       rememberSession(user.uid, code);
-      setLastSetup({
-        seatCount,
-        smallBlind,
-        bigBlind,
-        buyIn,
-        straddleEnabled,
-        straddleAmount,
-        chipDenoms
-      });
-      AsyncStorage.setItem('chiptally:lastSetup', JSON.stringify({
-        seatCount,
-        smallBlind,
-        bigBlind,
-        buyIn,
-        straddleEnabled,
-        straddleAmount,
-        chipDenoms
-      })).catch(() => {});
+      const setup = { seatCount, smallBlind, bigBlind, buyIn, straddleEnabled, straddleAmount,
+        chipDenoms, cashEnabled, cashAmount, symbol };
+      setLastSetup(setup);
+      AsyncStorage.setItem('chiptally:lastSetup', JSON.stringify(setup)).catch(() => {});
+      setCashEnabled(false);
       navigation.navigate('Lobby', {
         gameCode: code,
         wantsSeat: hostingMode === 'playing'
@@ -209,15 +210,19 @@ export default function HomeScreen({
       }} numeric label="Small blind" value={smallBlind} onChangeText={setSmallBlind} keyboardType="number-pad" /><Field style={{
         flex: 1
       }} numeric label="Big blind" value={bigBlind} onChangeText={setBigBlind} keyboardType="number-pad" /></View>
+    <View style={styles.settingRow}>
+      <Text style={{ color: theme.text, fontFamily: displayFont, fontSize: 17 }}>Settle in cash</Text>
+      <Switch hitSlop={8} accessibilityLabel="Settle in cash" value={cashEnabled} onValueChange={setCashEnabled} trackColor={{ true: theme.accent }} />
+    </View>
+    {cashEnabled && <>
+      <Segments options={['$', '€', '£'].map(sign => [sign, sign])} value={symbol} onChange={setSymbol} />
+      <Field numeric label={`Cash price of a ${buyIn.trim() || '0'}-chip buy-in (${symbol})`} keyboardType="decimal-pad"
+        value={cashAmount} onChangeText={setCashAmount} hint="You set the price. It locks once the table is created, and other buy-in sizes scale from it. Play stays in chips. Only final payments use cash." />
+    </>}
     <Button variant="secondary" label={advanced ? 'Hide advanced settings' : 'Advanced settings'} onPress={() => setAdvanced(!advanced)} />
     {advanced && <View style={{
       marginTop: 20
-    }}><Field numeric label="Chip denominations" value={chipDenoms} onChangeText={setChipDenoms} hint="Whole units, separated by commas. Used for quick raises." /><View style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 18
-      }}><Text style={{
+    }}><Field numeric label="Chip denominations" value={chipDenoms} onChangeText={setChipDenoms} hint="Whole chips, separated by commas. Used for quick raises." /><View style={styles.settingRow}><Text style={{
           color: theme.text
         }}>Allow UTG straddle</Text><Switch accessibilityLabel="Allow UTG straddle" value={straddleEnabled} onValueChange={setStraddleEnabled} trackColor={{
           true: theme.accent
@@ -225,31 +230,20 @@ export default function HomeScreen({
     <Notice error message={errors.settings} />
   </PhonePage>;
   return <PhonePage footer={<BottomNav navigation={navigation} active="Home" />}>
-    <View style={styles.brand}><ChipLogo size={88} /><Text style={{
-        fontFamily: displayFont,
-        color: theme.text,
-        fontSize: 34,
-        marginTop: 10
-      }}>ChipTally</Text><Text style={{
-        color: theme.textSecondary,
-        textAlign: 'center',
-        fontSize: 15,
-        lineHeight: 23,
-        marginTop: 10
-      }}>Good company. Every chip counted.</Text></View>
-    <Button label="Create game" onPress={() => {setGroup(null);setMode('create');}} style={{
-      marginBottom: 12
-    }} /><Button variant="secondary" label="Join game · free" onPress={() => navigation.navigate('Join')} />
-    <View style={[styles.resume, {
-      backgroundColor: theme.surface,
-      borderColor: theme.border
-    }]}>
-      <Text style={{
-        fontFamily: displayFont,
-        color: theme.text,
-        fontSize: 19,
-        marginBottom: 12
-      }}>Back to the table</Text>
+    <View style={[styles.brand, short && { paddingBottom: 22 }]}>
+      <ChipLogo size={short ? 96 : 160} />
+      <Arrival style={{ alignItems: 'center' }}>
+        <Wordmark width={short ? 172 : 218} />
+        <Text style={{ color: theme.textSecondary, fontSize: 15, marginTop: 8 }}>Good company. Every chip counted.</Text>
+      </Arrival>
+    </View>
+    <Arrival delay={70} style={{ gap: 12 }}>
+      <Button icon="plus" label="Create game" style={styles.start}
+        onPress={() => { setGroup(null); setCashEnabled(false); setMode('create'); }} />
+      <Button icon="enter" label="Join game" variant="secondary" style={styles.start} onPress={() => navigation.navigate('Join')} />
+    </Arrival>
+    {(open.length > 0 || loading || error) && <Glass style={styles.resume}>
+      <Text style={{ fontFamily: displayFont, color: theme.text, fontSize: 19, marginBottom: 8 }}>Back to the table</Text>
       {open.length ? open.slice(0, 2).map(s => <Pressable key={s.gameCode} accessibilityRole="button" accessibilityLabel={`Resume table ${s.gameCode}`} onPress={() => navigation.navigate(sessionRoute(s), {
         gameCode: s.gameCode
       })} style={{
@@ -277,21 +271,17 @@ export default function HomeScreen({
         tab: 'active'
       })} />}
       {error && <Button variant="secondary" label="Retry loading tables" onPress={retry} />}
-    </View>
-    <Text style={{
-      color: theme.textSecondary,
-      fontSize: 13,
-      lineHeight: 21,
-      marginTop: 22
-    }}>Playing together in person? The host can add anyone without a phone. ChipTally tracks the chips; cards and payments stay at your table.</Text>
+    </Glass>}
+    {!short && !open.length && !loading && !error && <Text style={[styles.tip, { color: theme.textSecondary }]}>
+      Playing in person? Guests can join without a phone.
+    </Text>}
   </PhonePage>;
 }
 const styles = StyleSheet.create({
-  brand: {
-    alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 32
-  },
+  settingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, marginBottom: 12 },
+  brand: { alignItems: 'center', paddingBottom: 34 },
+  start: { minHeight: 58, borderRadius: 19 },
+  tip: { fontSize: 13, textAlign: 'center', lineHeight: 20, marginTop: 24 },
   label: {
     fontSize: 13,
     marginBottom: 10
@@ -310,11 +300,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center'
   },
-  resume: {
-    marginTop: 28,
-    padding: 18,
-    borderRadius: 18,
-    borderWidth: 1,
-    minHeight: 128
-  }
+  resume: { marginTop: 24, padding: 18 },
 });

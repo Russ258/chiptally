@@ -2,11 +2,24 @@
 
 Bookkeeping for in-person poker with physical cards and chips. The host declares winners; the app tracks seats, bets, side pots, buy-ins and settlement. Trusted table members run client-side transactions.
 
+## Try the before-and-after demo
+
+Use Node 20.19+ and a Git checkout with history back to `5d5391d`. From the repo root, run
+
+```sh
+npm ci
+npm run demo
+```
+
+Open the local URL printed after the web build. Try **Call 10** on one side, switch to **Settlement** to mark a payment paid, or choose **Reset demo** to start over. On a phone-sized window, use **Before** and **After** to switch views.
+
+The demo compares the original screens from Git with your working tree. It uses Git and `tar` to build in a temporary directory under `.expo` and serves only on loopback. Each side has its own in-memory sample game. No Firebase configuration, emulators or accounts are needed. Invitations and multiplayer are disabled. Press Ctrl+C to stop.
+
 ## Development
 
 Use Node 20 or newer, then `npm ci`. Copy `.env.example` to `.env`, supply the Firebase app configuration, and enable anonymous authentication in the Firebase project. Start with `npm start` or `npm run web`.
 
-All amounts are **whole chip units**. Inputs reject fractions and malformed numbers instead of silently rounding them. Choose a consistent chip-to-currency convention for the table; decimal currency support is a separate future change.
+Gameplay uses **whole chips**. The host can optionally set the cash price of a buy-in, which converts final player balances to whole cents at settlement. The app tracks payments without moving money.
 
 ## Checks
 

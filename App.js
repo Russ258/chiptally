@@ -3,12 +3,13 @@ import { listenForInvitationAlerts } from './lib/notifications';
 import { NavigationContainer,createNavigationContainerRef } from '@react-navigation/native';
 import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
-import { PlayfairDisplay_700Bold } from '@expo-google-fonts/playfair-display/700Bold';
-import { PlayfairDisplay_400Regular } from '@expo-google-fonts/playfair-display/400Regular';
+import { Manrope_700Bold } from '@expo-google-fonts/manrope/700Bold';
+import { DMMono_500Medium } from '@expo-google-fonts/dm-mono/500Medium';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import AppNavigator from './navigation/AppNavigator';
 import ErrorBoundary from './components/ErrorBoundary';
+import { MotionProvider } from './hooks/useReducedMotion';
 import { DialogProvider } from './contexts/DialogContext';
 import { DarkTheme } from './theme/colors';
 import { isFirebaseConfigured } from './firebase';
@@ -167,8 +168,7 @@ function Main() {
 }
 export default function App() {
   const [fontsLoaded, fontError] = useFonts({
-    PlayfairDisplay_700Bold,
-    PlayfairDisplay_400Regular
+    Manrope_700Bold, DMMono_500Medium,
   });
   if (!fontsLoaded && !fontError) {
     return <View style={{
@@ -181,12 +181,14 @@ export default function App() {
       </View>;
   }
   return <ThemeProvider>
+    <MotionProvider>
       <DialogProvider>
-      <ErrorBoundary>
-        {isFirebaseConfigured ? <AuthProvider>
+        <ErrorBoundary>
+          {isFirebaseConfigured ? <AuthProvider>
             <Main />
           </AuthProvider> : <FirebaseNotConfigured />}
-      </ErrorBoundary>
+        </ErrorBoundary>
       </DialogProvider>
-    </ThemeProvider>;
+    </MotionProvider>
+  </ThemeProvider>;
 }
