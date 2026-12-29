@@ -52,7 +52,6 @@
           "initialOrientation": "PORTRAIT_UP"
         }
       ],
-      "expo-notifications",
       [
         "expo-image-picker",
         {

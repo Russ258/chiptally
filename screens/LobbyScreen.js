@@ -13,6 +13,7 @@ import { startHand, claimSeat, addGuestPlayer, swapSeats, endSession } from '../
 import Button from '../components/Button';
 import Sheet from '../components/Sheet';
 import { PhonePage, PageHeading, Field, Avatar, Notice, CopyCode } from '../components/PhoneUI';
+import { INVITATIONS_ENABLED } from '../lib/features';
 import { monoFont, displayFont } from '../theme/fonts';
 
 // Guides players through seats and confirmed buy-ins before the first hand.
@@ -340,7 +341,7 @@ export default function LobbyScreen({
       </TouchableOpacity>;
     })}
     {isHost && <Button variant="danger" label="Close this table" busy={closing} disabled={seating||starting} onPress={confirmCloseTable} style={{marginTop:20}} />}
-    <Sheet visible={shareVisible} title="Invite your table" onClose={() => setShareVisible(false)} footer={<Button label="Share game code" onPress={shareGame} />}>{isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setShareVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}<CopyCode code={gameCode} /><Text selectable style={{
+    <Sheet visible={shareVisible} title="Invite your table" onClose={() => setShareVisible(false)} footer={<Button label="Share game code" onPress={shareGame} />}>{INVITATIONS_ENABLED && isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setShareVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}<CopyCode code={gameCode} /><Text selectable style={{
         color: theme.accent,
         fontFamily: monoFont,
         fontSize: 36,

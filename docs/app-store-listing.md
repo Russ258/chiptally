@@ -14,7 +14,7 @@ Apple's App Store Review Guideline 5.3 covers "real-money gaming." The trigger i
 
 Lead with the disclaimer, don't bury it:
 
-> ChipTally is a bookkeeping tool for home poker games — it tracks seats, turn order, chip stacks, and calculates who owes who at the end of the night. ChipTally does not deal cards, determine hands, or process any real money. Bring your own cards and settle up with cash, Venmo, or however your group prefers — ChipTally just keeps score.
+> ChipTally is a bookkeeping tool for home poker games — it tracks seats, turn order, chip stacks, and calculates who owes who at the end of the night. ChipTally does not deal cards, determine hands, or process any real money. Bring your own cards and settle up however your group prefers — ChipTally just keeps score.
 >
 > Features:
 > • Track buy-ins, rebuys, and stacks for the whole table
@@ -27,7 +27,7 @@ Lead with the disclaimer, don't bury it:
 
 Highest-leverage place to head off a 5.3 flag directly — fill this into App Store Connect's "Notes for Review" field:
 
-> ChipTally is a scorekeeping/bookkeeping utility for existing home poker games played with physical cards and chips. The app has no gambling functionality: it does not deal or evaluate cards, does not determine winners (the host enters results manually based on the physical game), and does not process, hold, or transfer any money. The "settlement" screen only calculates and displays suggested cash amounts between players — all actual payment happens outside the app. There is no real-money wagering facilitated by ChipTally itself.
+> ChipTally is a scorekeeping/bookkeeping utility for existing home poker games played with physical cards and chips. The app has no gambling functionality: it does not deal or evaluate cards, does not determine winners (the host enters results manually based on the physical game), and does not process, hold, or transfer any money. The "settlement" screen only calculates and displays who owes whom, in chips or, if the host opts in, at a price per buy-in the host sets. "Mark settled" is a checklist note. There are no payment links and no in-app purchases; anything players owe is settled outside the app. There is no real-money wagering facilitated by ChipTally itself.
 
 ## Privacy policy
 
@@ -37,7 +37,7 @@ Live at **https://chiptally-9029e.web.app** — deployed via Firebase Hosting (`
 
 - **Age rating**: self-select 17+ with the "Simulated Gambling" content descriptor rather than leaving it lower — Apple's questionnaire will likely land there anyway given poker terminology throughout, and choosing it proactively reads as more credible than getting bumped there by the reviewer.
 - **Screenshots**: show the actual seat/stack/settlement UI, not anything card- or casino-themed.
-- **Copy to avoid everywhere** (listing, keywords, in-app marketing): "bet," "wager," "cash out," "odds," "gambling." In-app poker terms like Raise/Call/All-In are fine — accurate poker terminology for bookkeeping, not marketing language.
+- **Copy to avoid everywhere** (listing, keywords, in-app marketing): "bet," "wager," "cash out," "odds," "gambling." Google Play's gambling policy also restricts companion features for real-money games, such as payout and performance tracking; read it in full before submitting there. In-app poker terms like Raise/Call/All-In are fine — accurate poker terminology for bookkeeping, not marketing language.
 
 ## Release status
 

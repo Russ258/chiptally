@@ -11,7 +11,7 @@ import LoadState from '../components/LoadState';
 import { checkChipConservation } from '../lib/pokerLogic';
 import { useDialog } from '../contexts/DialogContext';
 import { useAuth } from '../contexts/AuthContext';
-import { callLaunchService } from '../lib/social';
+import { setPaymentMark } from '../lib/firestoreTransactions';
 import {
   balanceSummary, calcSettlement, cashRateText, orderedPayments, paymentAmount,
   paymentKey, resultAmount, settlementRecap, transferWording,
@@ -51,8 +51,6 @@ export default function SettlementScreen({
     retry: retryLoad
   } = useLiveGame(gameCode);
   useSessionLink(user.uid, gameCode, players.some(player => player.id === user.uid));
-  const [allStatus, setAllStatus] = useState('idle');
-  const [allAttempt, setAllAttempt] = useState(0);
   const [paymentMarks, setPaymentMarks] = useState({});
   const [paymentLoaded, setPaymentLoaded] = useState(false);
   const [paymentError, setPaymentError] = useState('');
@@ -98,14 +96,6 @@ export default function SettlementScreen({
     });
   }, [settlementReady, gameCode, user?.uid, saveAttempt]);
 
-  // Retries trusted all-player recording while the trigger handles players whose phones are closed.
-  useEffect(()=>{
-    if(!settlementReady || game?.resultsRecorded)return;
-    let active=true;setAllStatus('saving');
-    callLaunchService('saveAllSessionResults',{gameCode}).then(()=>{if(active)setAllStatus('saved');}).catch(()=>{if(active)setAllStatus('error');});
-    return ()=>{active=false;};
-  },[settlementReady,game?.resultsRecorded,gameCode,user.uid,allAttempt]);
-
   // Keeps the final payment checklist synced only while results are visible and waits for a server-confirmed snapshot.
   useFocusEffect(useCallback(()=>{
     if (!settlement?.payments?.length) return;
@@ -113,10 +103,10 @@ export default function SettlementScreen({
     return onSnapshot(collection(db,'games',gameCode,'payments'),{includeMetadataChanges:true},snapshot=>{
       setPaymentMarks(Object.fromEntries(snapshot.docs.map(doc=>[doc.id,doc.data()])));
       setPaymentLoaded(!snapshot.metadata.fromCache);
-    },error=>{setPaymentError('The payment checklist could not sync. Try again when connected.');setPaymentLoaded(false);});
+    },error=>{setPaymentError('The checklist could not sync. Try again when connected.');setPaymentLoaded(false);});
   }, [settlement?.payments?.length, gameCode, paymentAttempt]));
 
-  // Changes only the host's paid checklist and relies on the backend to validate the exact final transfer.
+  // Changes only the host's shared checklist; no balance or stack moves.
   const togglePayment = async payment => {
     if (paymentBusyRef.current || !paymentLoaded) return;
     paymentBusyRef.current = true;
@@ -125,10 +115,7 @@ export default function SettlementScreen({
     setPaymentError('');
     const paid = paymentMarks[key]?.paid === true;
     try {
-      await callLaunchService('markSettlementPayment', {
-        gameCode, from: payment.from, to: payment.to, paid: !paid, expectedPaid: paid,
-        ...(rate && { cents: payment.amount }),
-      });
+      await setPaymentMark(gameCode, user.uid, payment, !paid);
     } catch (error) {
       setPaymentError(error.message);
     } finally {
@@ -220,7 +207,7 @@ export default function SettlementScreen({
       </Text>}
       {!!payments.length && paymentLoaded && <Text accessibilityLiveRegion="polite"
         style={[styles.meta, { color: paidCount === payments.length ? theme.green : theme.textSecondary }]}>
-        {paidCount}/{payments.length} paid
+        {paidCount}/{payments.length} settled
       </Text>}
     </View>
     {payments.map((payment, index) => {
@@ -239,7 +226,7 @@ export default function SettlementScreen({
             <Arrival change={paid} y={4} style={styles.status}>
               {paid && <Icon name="check" size={16} color={theme.green} />}
               <Text style={{ fontWeight: '600', fontSize: 13, color: paid ? theme.green : theme.textSecondary }}>
-                {!paymentLoaded ? 'Checking…' : paid ? 'Paid' : 'Unpaid'}
+                {!paymentLoaded ? 'Checking…' : paid ? 'Settled' : 'Not settled'}
               </Text>
             </Arrival>
           </View>
@@ -248,16 +235,16 @@ export default function SettlementScreen({
               <Text style={[styles.amount, { color: paid ? theme.textSecondary : theme.text }]}>{amount}</Text>
               {!!chips && <Text style={[styles.meta, { color: theme.textSecondary }]}>{chips}</Text>}
             </View>
-            {game.hostUid === user.uid && <Button variant="secondary" label={paid ? 'Undo paid mark' : 'Mark paid'}
+            {game.hostUid === user.uid && <Button variant="secondary" label={paid ? 'Undo settled mark' : 'Mark settled'}
               style={styles.mark} busy={paymentBusy === key} disabled={!paymentLoaded || !!paymentBusy}
-              onPress={() => paid ? alert('Undo paid mark?', 'This puts the transfer back on the unpaid checklist.', [
-                { text: 'Keep paid', style: 'cancel' }, { text: 'Undo mark', onPress: toggle },
+              onPress={() => paid ? alert('Undo settled mark?', 'This puts the transfer back on the checklist.', [
+                { text: 'Keep settled', style: 'cancel' }, { text: 'Undo mark', onPress: toggle },
               ]) : toggle()} />}
           </View>
         </Glass>
       </Arrival>;
     })}
-    <Notice message={payments.length ? 'The host tracks payments. Pay outside the app.' : 'No transfers needed.'} />
+    <Notice message={payments.length ? 'Settle up outside the app. The host keeps this checklist; ChipTally doesn’t hold, send or process money.' : 'No transfers needed.'} />
     {rounded && <Notice message="Cash nets are rounded to the cent. Approximate chip equivalents are marked ≈. Final stacks are exact." />}
     <Notice error message={paymentError} />
     {!!paymentError && <Button variant="secondary" label="Retry checklist" onPress={() => setPaymentAttempt(n => n + 1)} />}
@@ -287,14 +274,10 @@ export default function SettlementScreen({
       <Button style={{ flex: 1 }} variant="secondary" label="Session stats" onPress={() => navigation.navigate('SessionStats', { gameCode })} />
       <Button style={{ flex: 1 }} variant="secondary" label="Hand history" onPress={() => navigation.navigate('HandHistory', { gameCode })} />
     </View>
-    {saveStatus === 'error' && !game.resultsRecorded && allStatus !== 'saved' && <>
+    {saveStatus === 'error' ? <>
       <Notice error message="Your result could not be saved." />
       <Button variant="secondary" label="Retry saving result" onPress={() => setSaveAttempt(n => n + 1)} />
-    </>}
-    {allStatus === 'error' && !game.resultsRecorded ? <>
-      <Notice error message="Could not save everyone’s results. Check your connection and retry." />
-      <Button variant="secondary" label="Retry saving everyone’s results" onPress={() => setAllAttempt(n => n + 1)} />
-    </> : <Notice message={game.resultsRecorded || allStatus === 'saved' ? 'Everyone’s results are saved.' : 'Saving results…'} />}
+    </> : players.some(p => p.id === user.uid) && <Notice message={saveStatus === 'saved' ? 'Your result is saved.' : 'Saving your result…'} />}
   </PhonePage>;
 }
 
