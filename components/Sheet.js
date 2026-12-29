@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal, View, Text, Pressable, ScrollView, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { useReducedMotion } from '../hooks/useReducedMotion';
+import { useModalOrientations } from '../hooks/useModalOrientations';
 import Glass from './Glass';
 import Icon from './Icon';
 import { Arrival } from './Motion';
@@ -19,7 +20,8 @@ export default function Sheet({
     theme
   } = useTheme();
   const reduced = useReducedMotion();
-  return <Modal visible={visible} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose} supportedOrientations={['portrait', 'landscape']}>
+  const orientations = useModalOrientations();
+  return <Modal visible={visible} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={onClose} supportedOrientations={orientations}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.overlay, {
       backgroundColor: theme.dialogOverlay
     }]}>

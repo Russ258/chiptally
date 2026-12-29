@@ -1,8 +1,7 @@
-import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { View, Text, Image, Switch, TouchableOpacity, StyleSheet, ScrollView, Platform, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import * as ScreenOrientation from 'expo-screen-orientation';
 import { activateKeepAwakeAsync, deactivateKeepAwake, isAvailableAsync } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -97,7 +96,7 @@ export default function GameTableScreen({
   const measureTable = useCallback(({ nativeEvent: { layout: { width, height } } }) => {
     setBodySize(prev => prev.width === width && prev.height === height ? prev : { width, height });
   }, []);
-  const [tableOrientation, setTableOrientation] = useState('landscape');
+  const [tableOrientation, setTableOrientation] = useState('portrait');
 
   const [sound, setSound] = useState(false);
   useEffect(() => {
@@ -130,23 +129,18 @@ export default function GameTableScreen({
     setSheetError(null);
   }, [awardModalVisible, rebuyModalVisible, rebuyRequestsModalVisible, joinSeatModalVisible]);
 
-  // Loads the player's remembered table-orientation preference, if they've changed it before.
+  // Upright unless this player chose landscape from the table menu.
   useEffect(() => {
     AsyncStorage.getItem('chiptally-table-orientation').then(val => {
-      if (val === 'portrait') setTableOrientation('portrait');
-    });
+      if (val === 'landscape') setTableOrientation('landscape');
+    }).catch(() => {});
   }, []);
 
-  // Locks the device to the player's preferred table orientation (landscape suits the wide seat ring by default,
-  // but some people find portrait easier to hold one-handed), and releases it back to portrait on exit.
-  useFocusEffect(useCallback(() => {
-    if (Platform.OS === 'web') return undefined;
-    const lock = tableOrientation === 'portrait' ? ScreenOrientation.OrientationLock.PORTRAIT_UP : ScreenOrientation.OrientationLock.LANDSCAPE;
-    ScreenOrientation.lockAsync(lock).catch(() => {});
-    return () => {
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
-    };
-  }, [tableOrientation]));
+  // The navigator is the only thing that sets orientation. On iPhone its setting overrides a separate
+  // expo-screen-orientation lock, so using both let the table turn sideways and get stuck there.
+  useLayoutEffect(() => {
+    navigation.setOptions({ orientation: tableOrientation });
+  }, [navigation, tableOrientation]);
 
   // Flips the player's locked table orientation and remembers the choice for next time.
   const toggleTableOrientation = () => {
@@ -338,11 +332,11 @@ export default function GameTableScreen({
     setAwardModalVisible(false);
   });
   const handleEndSession = () => {
-    alert('End Session', 'Finish the game and go to settlement?', [{
+    alert('End game?', 'This ends the game for everyone and opens the settlement. No more hands can be dealt.', [{
       text: 'Cancel',
       style: 'cancel'
     }, {
-      text: 'End Session',
+      text: 'End game',
       style: 'destructive',
       onPress: () => runAction(() => endSession(gameCode, expectedState))
     }]);
@@ -513,14 +507,16 @@ export default function GameTableScreen({
         maxHeight: Math.max(80, viewportHeight * (wide ? 0.34 : 0.43)),
       }]}>
       <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
-        {betweenHands && <View style={styles.dockRow}>
-          {isHost && <Button label={onBreak ? 'Resume play' : 'Deal Next Hand'} style={styles.mainAction}
+        {betweenHands && <View style={[styles.dockRow, isHost && !wide && styles.dockWrap]}>
+          {isHost && <Button label={onBreak ? 'Resume play' : 'Deal Next Hand'} style={wide ? styles.mainAction : styles.fullAction}
             variant={me?.seatIndex != null && me.stack === 0 && !onBreak ? 'secondary' : 'primary'}
             busy={busy} disabled={!settled} onPress={onBreak ? handleResumeGame : handleDealNextHand} />}
           {!!waitingMessage && <Text style={[styles.waiting, { color: theme.textSecondary }]}>{waitingMessage}</Text>}
           {me?.seatIndex != null && <Button label={myPendingRebuyRequest ? 'Rebuy pending' : 'Rebuy'}
-            variant={me.stack === 0 ? 'primary' : 'secondary'}
+            variant={me.stack === 0 ? 'primary' : 'secondary'} style={isHost && !wide && styles.halfAction}
             disabled={locked || !!myPendingRebuyRequest} onPress={() => openRebuyFor()} />}
+          {isHost && <Button label="End game" variant="danger" style={!wide && styles.halfAction}
+            disabled={locked} onPress={handleEndSession} />}
         </View>}
         {isHost && canAdvanceStreet && <View style={styles.dockRow}>
           <Button label={noMoreBettingPossible ? 'Run It Out' : 'Next Street'} busy={busy} disabled={!settled}
@@ -581,7 +577,7 @@ export default function GameTableScreen({
           <Switch accessibilityLabel="Chip sounds" hitSlop={8} trackColor={{ true: theme.accent }}
             value={sound} onValueChange={toggleSound} />
         </View>
-        {Platform.OS !== 'web' && <Button variant="secondary" label={`Use ${tableOrientation === 'landscape' ? 'portrait' : 'landscape'}`} onPress={toggleTableOrientation} />}
+        {Platform.OS !== 'web' && <Button variant="secondary" label={`Use ${tableOrientation === 'landscape' ? 'portrait' : 'landscape'}`} onPress={() => { setMenuVisible(false); toggleTableOrientation(); }} />}
         <View style={{
         minHeight: 48,
         justifyContent: 'center'
@@ -615,13 +611,13 @@ export default function GameTableScreen({
           fontSize: 13,
           marginTop: 12
         }}>Session controls</Text>
-          <Button variant="danger" label="End session" disabled={busy || !betweenHands} onPress={() => {
+          <Button variant="danger" label="End game" disabled={busy || !betweenHands} onPress={() => {
           setMenuVisible(false);
           handleEndSession();
         }} />
           {!betweenHands && <Text style={{
           color: theme.textSecondary
-        }}>Finish this hand before taking a break or ending the session.</Text>}
+        }}>Finish this hand before taking a break or ending the game.</Text>}
         </>}
         {!isHost && me?.seatIndex != null && <Button variant="danger" label="Leave your seat" disabled={busy || !canLeave} onPress={() => {
         setMenuVisible(false);
@@ -767,6 +763,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 8, gap: 10, minHeight: 48,
   },
   mainAction: { flex: 1, maxWidth: 380 },
+  dockWrap: { flexWrap: 'wrap' },
+  fullAction: { flexGrow: 1, flexBasis: '100%' },
+  halfAction: { flexGrow: 1, flexBasis: '40%' },
   waiting: { flex: 1, fontFamily: displayFont, fontSize: 15, textAlign: 'center' },
   presets: { flexDirection: 'row', gap: 8 },
 });
