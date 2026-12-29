@@ -154,7 +154,7 @@ function seed(hand) {
     updatedAt: now,
     createdAt: timestamp(Date.now() - 5400000),
     ...(done ? { endedAt: now, resultsRecorded: hand === 'settle' } : {}),
-    ...(modern ? { cashRate: { cents: 2000, symbol: '$' } } : {}),
+    ...(modern ? { cashRate: { cents: 2000, chips: 1000, symbol: '$' } } : {}),
   });
   keys.forEach((id, i) => {
     documents.set(path + '/players/' + id, {

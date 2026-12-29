@@ -13,7 +13,7 @@ import { useDialog } from '../contexts/DialogContext';
 import { useAuth } from '../contexts/AuthContext';
 import { callLaunchService } from '../lib/social';
 import {
-  balanceSummary, calcSettlement, formatCash, orderedPayments, paymentAmount,
+  balanceSummary, calcSettlement, cashRateText, orderedPayments, paymentAmount,
   paymentKey, resultAmount, settlementRecap, transferWording,
 } from '../lib/settlement';
 import { recordSessionResult } from '../lib/leaderboard';
@@ -216,7 +216,7 @@ export default function SettlementScreen({
     <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>Who pays whom</Text>
     <View style={[styles.row, { marginBottom: 20, flexWrap: 'wrap' }]}>
       {rate && <Text style={[styles.meta, { color: theme.textSecondary }]}>
-        1,000 chips = {formatCash(rate.cents, rate)}
+        {cashRateText(rate)}
       </Text>}
       {!!payments.length && paymentLoaded && <Text accessibilityLiveRegion="polite"
         style={[styles.meta, { color: paidCount === payments.length ? theme.green : theme.textSecondary }]}>

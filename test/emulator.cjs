@@ -84,11 +84,14 @@ async function main() {
   await check('cash rates are optional, validated at creation and immutable during play', async () => {
     const ref = firestore.doc(firestore.collection(host.db, 'games'));
     const create = cashRate => firestore.setDoc(ref, { ...settings, hostUid: host.uid, cashRate });
-    await denied(() => create({ cents: 0, symbol: '$' }));
-    await denied(() => create({ cents: 1.5, symbol: '$' }));
-    await denied(() => create({ cents: 2000, symbol: 'invalid' }));
-    await create({ cents: 2000, symbol: '$' });
+    await denied(() => create({ cents: 0, chips: 100, symbol: '$' }));
+    await denied(() => create({ cents: 1.5, chips: 100, symbol: '$' }));
+    await denied(() => create({ cents: 2000, chips: 100, symbol: 'invalid' }));
+    await denied(() => create({ cents: 2000, symbol: '$' }));
+    await denied(() => create({ cents: 2000, chips: 0, symbol: '$' }));
+    await create({ cents: 2000, chips: 100, symbol: '$' });
     await denied(() => firestore.updateDoc(ref, { 'cashRate.cents': 3000 }));
+    await denied(() => firestore.updateDoc(ref, { 'cashRate.chips': 50 }));
     await denied(() => firestore.updateDoc(ref, { cashRate: firestore.deleteField() }));
     await firestore.updateDoc(ref, { stateVersion: 1 });
   });

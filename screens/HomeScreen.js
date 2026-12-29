@@ -50,7 +50,7 @@ export default function HomeScreen({
   const [bigBlind, setBigBlind] = useState(String(DEFAULT_BIG_BLIND));
   const [buyIn, setBuyIn] = useState(String(DEFAULT_BUY_IN));
   const [cashEnabled, setCashEnabled] = useState(false);
-  const [cashAmount, setCashAmount] = useState('20');
+  const [cashAmount, setCashAmount] = useState('');
   const [symbol, setSymbol] = useState('$');
   const [straddleEnabled, setStraddleEnabled] = useState(false);
   const [straddleAmount, setStraddleAmount] = useState(String(DEFAULT_BIG_BLIND * DEFAULT_STRADDLE_MULTIPLIER));
@@ -76,7 +76,7 @@ export default function HomeScreen({
     setStraddleAmount(lastSetup.straddleAmount);
     setChipDenoms(lastSetup.chipDenoms);
     setCashEnabled(!!lastSetup.cashEnabled);
-    setCashAmount(lastSetup.cashAmount || '20');
+    setCashAmount(lastSetup.cashAmount || '');
     setSymbol(lastSetup.symbol || '$');
   };
   // Keeps a new player's chosen name on their profile without overwriting an existing name.
@@ -100,7 +100,6 @@ export default function HomeScreen({
     }
     let cashRate, sb, bb, buyInAmt, straddleAmt, chipDenominations;
     try {
-      if (cashEnabled) cashRate = parseCashRate(cashAmount, symbol);
       sb = parseChipAmount(smallBlind, {
         label: 'Small blind'
       });
@@ -110,6 +109,7 @@ export default function HomeScreen({
       buyInAmt = parseChipAmount(buyIn, {
         label: 'Buy-in'
       });
+      if (cashEnabled) cashRate = parseCashRate(cashAmount, symbol, buyInAmt);
       straddleAmt = straddleEnabled ? parseChipAmount(straddleAmount, {
         label: 'Straddle'
       }) : 0;
@@ -216,13 +216,8 @@ export default function HomeScreen({
     </View>
     {cashEnabled && <>
       <Segments options={['$', '€', '£'].map(sign => [sign, sign])} value={symbol} onChange={setSymbol} />
-      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-        {['10', '20', '50'].map(amount => <Button key={amount} style={{ flex: 1 }}
-          label={symbol + amount} variant={cashAmount === amount ? 'primary' : 'secondary'}
-          onPress={() => setCashAmount(amount)} />)}
-      </View>
-      <Field numeric label={`Cash per 1,000 chips (${symbol})`} keyboardType="decimal-pad"
-        value={cashAmount} onChangeText={setCashAmount} hint="Fixed for this table. Play stays in chips. Only final payments use cash." />
+      <Field numeric label={`Cash price of a ${buyIn.trim() || '0'}-chip buy-in (${symbol})`} keyboardType="decimal-pad"
+        value={cashAmount} onChangeText={setCashAmount} hint="You set the price. It locks once the table is created, and other buy-in sizes scale from it. Play stays in chips. Only final payments use cash." />
     </>}
     <Button variant="secondary" label={advanced ? 'Hide advanced settings' : 'Advanced settings'} onPress={() => setAdvanced(!advanced)} />
     {advanced && <View style={{

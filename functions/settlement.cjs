@@ -3,13 +3,14 @@ function byId(a, b) {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+// The host prices a buy-in: `rate.cents` buys `rate.chips`. Keeping both whole numbers avoids repeating decimals.
 // Floor signed nets, then distribute the missing cents to the largest fractional
 // remainders. Exact products avoid floating-point ties and overflow before division.
 function cashBalances(rows, rate) {
-  if (!Number.isSafeInteger(rate.cents) || rate.cents <= 0 || !['$', '€', '£'].includes(rate.symbol)) {
+  if (![rate.cents, rate.chips].every(n => Number.isSafeInteger(n) && n > 0) || !['$', '€', '£'].includes(rate.symbol)) {
     throw new Error('Invalid cash rate.');
   }
-  const scale = BigInt(1000);
+  const scale = BigInt(rate.chips);
   let sum = BigInt(0);
   const ranked = rows.map(({ id, net }) => {
     const product = BigInt(net) * BigInt(rate.cents);

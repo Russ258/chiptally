@@ -35,7 +35,7 @@ test('the host checklist validates rounded cash pairs and rejects stale chip-onl
     id: String(index), data: () => ({ totalBuyIn: 2, stack: 2 + net }),
   }));
   const game = {
-    get: async () => ({ data: () => ({ ...closed, hostUid: 'host', cashRate: { cents: 500, symbol: '$' } }) }),
+    get: async () => ({ data: () => ({ ...closed, hostUid: 'host', cashRate: { cents: 500, chips: 1000, symbol: '$' } }) }),
     collection: () => ({ get: async () => ({ docs }), doc: key => key }),
   };
   const writes = [];

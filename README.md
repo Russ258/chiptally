@@ -19,7 +19,7 @@ The demo compares the original screens from Git with your working tree. It uses 
 
 Use Node 20 or newer, then `npm ci`. Copy `.env.example` to `.env`, supply the Firebase app configuration, and enable anonymous authentication in the Firebase project. Start with `npm start` or `npm run web`.
 
-Gameplay uses **whole chips**. An optional rate per 1,000 chips converts final player balances to whole cents at settlement. The app tracks payments without moving money.
+Gameplay uses **whole chips**. The host can optionally set the cash price of a buy-in, which converts final player balances to whole cents at settlement. The app tracks payments without moving money.
 
 ## Checks
 
