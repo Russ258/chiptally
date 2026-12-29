@@ -1,12 +1,20 @@
 let records = new Map();
 let versions = new Map();
 let nextId = 0;
+let fault = null;
+
+// Commits the next transaction but loses the reply, so the SDK retries work the server already applied.
+export function loseNextReply() { fault = 'lost-reply'; }
+
+// Refuses the next conflicting commit the way security rules do, instead of retrying it.
+export function denyNextConflict() { fault = 'deny-conflict'; }
 
 // Resets a versioned in-memory Firestore adapter to a supplied set of documents.
 export function seedDocuments(documents) {
   records = new Map(Object.entries(structuredClone(documents)));
   versions = new Map([...records.keys()].map((path) => [path, 1]));
   nextId = 0;
+  fault = null;
 }
 
 // Returns a copy of a stored document for assertions without allowing tests to mutate it.
@@ -81,8 +89,13 @@ export const memoryFirestore = {
         delete(ref) { writes.push({ kind: 'delete', ref }); },
       };
       const result = await callback(tx);
-      if ([...reads].some(([path, version]) => (versions.get(path) || 0) !== version)) continue;
+      if ([...reads].some(([path, version]) => (versions.get(path) || 0) !== version)) {
+        if (fault !== 'deny-conflict') continue;
+        fault = null;
+        throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' });
+      }
       writes.forEach(commitWrite);
+      if (fault === 'lost-reply') { fault = null; continue; }
       return result;
     }
     throw new Error('Transaction retry limit reached.');
