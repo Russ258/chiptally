@@ -18,6 +18,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useDialog } from '../contexts/DialogContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Field, Notice } from '../components/PhoneUI';
+import { INVITATIONS_ENABLED } from '../lib/features';
 import { monoFont, displayFont } from '../theme/fonts';
 import Wordmark from '../components/Wordmark';
 import Glass from '../components/Glass';
@@ -547,7 +548,7 @@ export default function GameTableScreen({
       </ScrollView>
       </Glass>
       <Sheet visible={menuVisible} title="Table menu" onClose={() => setMenuVisible(false)}>
-        {isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setMenuVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}
+        {INVITATIONS_ENABLED && isHost && <Button variant="secondary" label="Invite friends or a group" onPress={()=>{setMenuVisible(false);navigation.navigate('Invite',{kind:'game',targetId:gameCode,targetName:`Table ${gameCode}`});}} />}
         <Text style={{
         color: theme.textSecondary
       }}>Game {gameCode} · {isHost ? 'You are the host' : 'Player controls'} · {formatElapsed(sessionElapsedMs)}{handsPerHour !== null ? ` · ${handsPerHour}/hr` : ''}</Text>

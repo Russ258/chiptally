@@ -1,6 +1,6 @@
-import React, { useEffect,useRef } from 'react';
-import { listenForInvitationAlerts } from './lib/notifications';
-import { NavigationContainer,createNavigationContainerRef } from '@react-navigation/native';
+import React from 'react';
+import { INVITATIONS_ENABLED } from './lib/features';
+import { NavigationContainer } from '@react-navigation/native';
 import { StatusBar, ActivityIndicator, View, Text, TouchableOpacity, Platform } from 'react-native';
 import { useFonts } from 'expo-font';
 import { Manrope_700Bold } from '@expo-google-fonts/manrope/700Bold';
@@ -34,8 +34,7 @@ const linking = {
       Friends: 'friends',
       Sessions: 'sessions',
       Leaderboard: 'leaderboard',
-      Groups: 'groups/:groupId?',
-      Inbox: 'invitations',
+      ...(INVITATIONS_ENABLED && { Groups: 'groups/:groupId?', Inbox: 'invitations' }),
       Progress: 'progress'
     }
   }
@@ -138,13 +137,6 @@ function Main() {
     theme,
     isDark
   } = useTheme();
-  const navigationRef=useRef(createNavigationContainerRef()),pendingAlert=useRef(null);
-  useEffect(()=>{
-    if(!user)return;
-    let active=true,remove=null;
-    listenForInvitationAlerts(user.uid,screen=>{if(!active)return;if(navigationRef.current.isReady())navigationRef.current.navigate(screen);else pendingAlert.current=screen;}).then(cleanup=>{if(active)remove=cleanup;else cleanup();}).catch(error=>console.warn('[chiptally] notification routing unavailable',error));
-    return ()=>{active=false;pendingAlert.current=null;remove?.();};
-  },[user?.uid]);
   if (loading) {
     return <View style={{
       flex: 1,
@@ -161,7 +153,7 @@ function Main() {
   if (authError || !user) return <SignInFailed />;
   return <>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <NavigationContainer key={user.uid} ref={navigationRef.current} linking={linking} onReady={()=>{if(pendingAlert.current){navigationRef.current.navigate(pendingAlert.current);pendingAlert.current=null;}}}>
+      <NavigationContainer key={user.uid} linking={linking}>
         <AppNavigator />
       </NavigationContainer>
     </>;

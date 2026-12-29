@@ -33,7 +33,9 @@ Two environment-specific bugs were patched directly in generated/vendor files, n
 
 Live gameplay is client-side: any seated player can run game-state transactions, and `firestore.rules` allows any member to write most game fields (not just the host) until the session is complete. This is deliberate: it's built for friends/family who already trust each other with real chips, not strangers. Don't "fix" gameplay into a server-authoritative model unless explicitly asked.
 
-What happens around the game is server-side, in `functions/` (`launchService.cjs`): final session results, settlement payment status, invitations, leaving groups, push devices, and account deletion. The rules block clients from writing `games/{gameCode}/payments`, so change payment status through the `markSettlementPayment` function. Only the host can complete a session, and only between hands with an empty pot.
+Everything runs on Firebase's free plan, so the app must not depend on Cloud Functions. Saved results, the host's settled checklist (`setPaymentMark`) and account deletion (`lib/deleteAccount.js`) run on the client under `firestore.rules`. `functions/` is kept but not deployed, except that the app imports the settlement math from `functions/settlement.cjs`. Invitations and groups need it, so `INVITATIONS_ENABLED` in `lib/features.js` hides them. Only the host can complete a session, and only between hands with an empty pot.
+
+ChipTally never holds, sends or processes money. Don't add payment links, prizes, purchases or a cut of the pot: app stores could treat it as a gambling app. Prefer bookkeeping words ("settled", not "paid").
 
 ## Subagents
 

@@ -11,6 +11,31 @@ service cloud.firestore {
     function isMember(gameCode) {
       return isSignedIn() && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(request.auth.uid));
     }
+    // Lets a departing account strip its name from its own record without touching any chip amount.
+    function onlyRemovesName(before, after) {
+      return after.diff(before).affectedKeys().hasOnly(['displayName', 'photoURL', 'accountUid', 'accountDeleted'])
+        && after.displayName == 'Deleted player' && after.photoURL == null && after.accountDeleted == true;
+    }
+    // Lets a member remove only themselves, passing ownership on or closing the group with its last member.
+    function onlyLeavesGroup(before, after) {
+      return after.diff(before).affectedKeys().hasOnly(['members', 'ownerUid', 'archived'])
+        && request.auth.uid in before.members && after.members == before.members.removeAll([request.auth.uid])
+        && after.archived == (after.members.size() == 0)
+        && after.ownerUid == (before.ownerUid != request.auth.uid ? before.ownerUid
+          : after.members.size() == 0 ? '' : after.members[0]);
+    }
+    // Allows the host's settled checklist to name a transfer between two players; it holds no money and changes no balance.
+    function validPaymentMark(gameCode, paymentId, mark) {
+      let game = get(/databases/$(database)/documents/games/$(gameCode)).data;
+      return game.hostUid == request.auth.uid && game.status == 'complete'
+        && mark.keys().hasOnly(['from', 'to', 'amount', 'unit', 'paid', 'updatedBy', 'updatedAt'])
+        && mark.paid is bool && mark.updatedBy == request.auth.uid && mark.updatedAt == request.time
+        && validAmount(mark.amount) && mark.amount > 0 && mark.from != mark.to
+        && paymentId == ('unit' in mark ? 'cash:' : '') + mark.from + '~' + mark.to
+        && (!('unit' in mark) || mark.unit == 'cents')
+        && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(mark.from))
+        && exists(/databases/$(database)/documents/games/$(gameCode)/players/$(mark.to));
+    }
     // Protects completed balances from subsequent game writes.
     function gameIsActive(gameCode) { return getAfter(/databases/$(database)/documents/games/$(gameCode)).data.status != 'complete'; }
     // Allows shared table reads only to its members and host.
@@ -51,14 +76,10 @@ service cloud.firestore {
         && finalResultMatches(code, uid, result)
         && request.resource.data.totalNet == oldTotal + result.net - oldNet;
     }
-    match /hostingAccess/{uid} {
-      allow get: if isSignedIn() && request.auth.uid == uid;
-      allow list, write: if false;
-    }
     match /games/{gameCode} {
-      // Point lookups keep join-by-code working, while listing every table is disallowed.
+      // Point lookups keep join-by-code working; people can list only the tables they host.
       allow get: if isSignedIn();
-      allow list: if false;
+      allow list: if isSignedIn() && resource.data.hostUid == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.hostUid == request.auth.uid
         && !request.resource.data.keys().hasAny(['resultsRecorded','resultsRecordedAt'])
         && (!('cashRate' in request.resource.data) || (
@@ -81,7 +102,8 @@ service cloud.firestore {
 
       match /payments/{paymentId} {
         allow read: if canReadTable(gameCode);
-        allow write: if false;
+        allow create, update: if isSignedIn() && validPaymentMark(gameCode, paymentId, request.resource.data);
+        allow delete: if false;
       }
       match /seats/{seatIndex} {
         allow read: if canReadTable(gameCode);
@@ -96,7 +118,8 @@ service cloud.firestore {
         allow list: if canReadTable(gameCode);
         allow create: if isSignedIn() && gameIsActive(gameCode)
           && (playerId == request.auth.uid || isHost(gameCode));
-        allow update: if canReadTable(gameCode) && gameIsActive(gameCode);
+        allow update: if (canReadTable(gameCode) && gameIsActive(gameCode))
+          || (isSignedIn() && playerId == request.auth.uid && onlyRemovesName(resource.data, request.resource.data));
         allow delete: if false;
       }
       match /actions/{actionId} {
@@ -127,7 +150,7 @@ service cloud.firestore {
         && (!('totalNet' in request.resource.data) || validTotalUpdate(uid));
       allow update: if isSignedIn() && request.auth.uid == uid
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['totalNet']) || validTotalUpdate(uid));
-      allow delete: if false;
+      allow delete: if isSignedIn() && request.auth.uid == uid;
       match /pushDevices/{deviceId} {
         allow read: if isSignedIn() && request.auth.uid == uid;
         allow write: if false;
@@ -143,7 +166,9 @@ service cloud.firestore {
       match /sessionResults/{gameCode} {
         allow read: if isSignedIn() && request.auth.uid == uid;
         allow create, update: if isSignedIn() && request.auth.uid == uid && finalResultMatches(gameCode,uid,request.resource.data);
-        allow delete: if false;
+        // Deleting one result alone would let it be counted into the lifetime total twice.
+        allow delete: if isSignedIn() && request.auth.uid == uid
+          && !existsAfter(/databases/$(database)/documents/users/$(uid));
       }
     }
     match /deletedAccounts/{uid} {
@@ -157,14 +182,16 @@ service cloud.firestore {
         && request.resource.data.ownerUid == request.auth.uid && request.resource.data.members == [request.auth.uid]
         && request.resource.data.archived == false && request.resource.data.createdAt is timestamp
         && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
-      allow update: if isSignedIn() && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
-        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+      allow update: if isSignedIn() && (onlyLeavesGroup(resource.data, request.resource.data)
+        || (resource.data.ownerUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40));
       allow delete: if false;
     }
     match /invitations/{invitationId} {
       allow read: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
-      allow write: if false;
+      allow create, update: if false;
+      allow delete: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
     }
     match /publicProfiles/{uid} {
       allow get: if isSignedIn();
@@ -180,7 +207,7 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isSignedIn() && request.resource.data.keys().hasOnly(['uid']) && request.resource.data.uid == request.auth.uid;
       allow update: if isSignedIn() && resource.data.uid == request.auth.uid && request.resource.data == resource.data;
-      allow delete: if false;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
     match /friendships/{friendshipId} {
       allow read: if isSignedIn() && (resource == null || request.auth.uid in resource.data.members);

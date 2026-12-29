@@ -211,13 +211,13 @@ export default function HomeScreen({
         flex: 1
       }} numeric label="Big blind" value={bigBlind} onChangeText={setBigBlind} keyboardType="number-pad" /></View>
     <View style={styles.settingRow}>
-      <Text style={{ color: theme.text, fontFamily: displayFont, fontSize: 17 }}>Settle in cash</Text>
-      <Switch hitSlop={8} accessibilityLabel="Settle in cash" value={cashEnabled} onValueChange={setCashEnabled} trackColor={{ true: theme.accent }} />
+      <Text style={{ color: theme.text, fontFamily: displayFont, fontSize: 17 }}>Show cash values</Text>
+      <Switch hitSlop={8} accessibilityLabel="Show cash values" value={cashEnabled} onValueChange={setCashEnabled} trackColor={{ true: theme.accent }} />
     </View>
     {cashEnabled && <>
       <Segments options={['$', '€', '£'].map(sign => [sign, sign])} value={symbol} onChange={setSymbol} />
       <Field numeric label={`Cash price of a ${buyIn.trim() || '0'}-chip buy-in (${symbol})`} keyboardType="decimal-pad"
-        value={cashAmount} onChangeText={setCashAmount} hint="You set the price. It locks once the table is created, and other buy-in sizes scale from it. Play stays in chips. Only final payments use cash." />
+        value={cashAmount} onChangeText={setCashAmount} hint="You set the price. It locks once the table is created, and other buy-in sizes scale from it. Play stays in chips. ChipTally only does the math; it doesn’t hold, send or process money." />
     </>}
     <Button variant="secondary" label={advanced ? 'Hide advanced settings' : 'Advanced settings'} onPress={() => setAdvanced(!advanced)} />
     {advanced && <View style={{

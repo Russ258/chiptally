@@ -27,13 +27,6 @@
     "ui": {
       "enabled": false
     },
-    "singleProjectMode": true,
-    "functions": {
-      "port": 5001
-    }
-  },
-  "functions": {
-    "source": "functions",
-    "codebase": "launch"
+    "singleProjectMode": true
   }
 }

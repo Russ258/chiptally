@@ -4,7 +4,6 @@ import { usePreventRemove } from '@react-navigation/native';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../firebase';
 import Button from '../components/Button';
-import NotificationSettings from '../components/NotificationSettings';
 import ThemeToggle from '../components/ThemeToggle';
 import Sheet from '../components/Sheet';
 import { PhonePage, PageHeading, Field, Avatar, Notice } from '../components/PhoneUI';
@@ -290,9 +289,9 @@ export default function ProfileScreen({
           setAuthMode('signin');
           setAccountVisible(true);
         }} /></> : <Button variant="danger" label="Sign out" onPress={handleSignOut} />}</View>
-    {!user.isAnonymous && <><NotificationSettings navigation={navigation} /><Button variant="danger" label="Delete account" onPress={()=>{setDeletePassword('');setDeleteError('');setDeleteVisible(true);}} style={{marginTop:20}} /></>}
+    {!user.isAnonymous && <Button variant="danger" label="Delete account" onPress={()=>{setDeletePassword('');setDeleteError('');setDeleteVisible(true);}} style={{marginTop:20}} />}
     <Sheet visible={deleteVisible} title="Delete your account" onClose={()=>{if(!deleting)setDeleteVisible(false);}} footer={<Button variant="danger" label="Permanently delete account" busy={deleting} onPress={confirmDelete} />}>
-      <Notice message="Your profile, private results, photo, friendships and invitations will be removed. Shared games retain anonymous chip records for the other players. Finish your open games first. This cannot be undone." />
+      <Notice message="Your profile, private results, photo and friendships will be removed. Shared games keep your chip totals as “Deleted player”, but hand histories you appear in can still show your name. Finish your open games first. This cannot be undone." />
       <Field label="Current password" value={deletePassword} onChangeText={setDeletePassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" />
       <Notice error message={deleteError} />
     </Sheet>

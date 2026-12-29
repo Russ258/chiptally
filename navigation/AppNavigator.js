@@ -10,6 +10,7 @@ import InboxScreen from '../screens/InboxScreen';
 import InviteScreen from '../screens/InviteScreen';
 import ProgressScreen from '../screens/ProgressScreen';
 import SessionStatsScreen from '../screens/SessionStatsScreen';
+import { INVITATIONS_ENABLED } from '../lib/features';
 import { displayFont } from '../theme/fonts';
 import SessionsScreen from '../screens/SessionsScreen';
 import JoinScreen from '../screens/JoinScreen';
@@ -60,9 +61,11 @@ export default function AppNavigator() {
       title: '',
       headerRight: () => <ProfileButton navigation={navigation} />
     })} />
-      <Stack.Screen name="Groups" component={GroupsScreen} options={{title:'Poker groups'}} />
-      <Stack.Screen name="Inbox" component={InboxScreen} options={{title:'Invitations'}} />
-      <Stack.Screen name="Invite" component={InviteScreen} options={{title:'Invite players'}} />
+      {INVITATIONS_ENABLED && <>
+        <Stack.Screen name="Groups" component={GroupsScreen} options={{title:'Poker groups'}} />
+        <Stack.Screen name="Inbox" component={InboxScreen} options={{title:'Invitations'}} />
+        <Stack.Screen name="Invite" component={InviteScreen} options={{title:'Invite players'}} />
+      </>}
       <Stack.Screen name="Progress" component={ProgressScreen} options={{title:'Your progress'}} />
       <Stack.Screen name="Sessions" component={SessionsScreen} options={{
       title: 'Sessions'

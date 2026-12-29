@@ -10,6 +10,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import Button from '../components/Button';
 import Sheet from '../components/Sheet';
 import { PhonePage, PageHeading, Field, Avatar, Notice, CopyCode, BottomNav } from '../components/PhoneUI';
+import { INVITATIONS_ENABLED } from '../lib/features';
 import { displayFont, monoFont } from '../theme/fonts';
 import { ensureFriendCode, findUidByFriendCode } from '../lib/friendCode';
 import { listMyFriendships, sendFriendRequest, respondToFriendRequest, removeFriendship } from '../lib/friendships';
@@ -200,7 +201,7 @@ export default function FriendsScreen({
         fontSize: 32,
         letterSpacing: 4
       }}>{friendCode || '…'}</Text><CopyCode code={friendCode} /><Button variant="secondary" label="Share your code" disabled={!friendCode} onPress={shareCode} /><Button label="Add a friend" onPress={() => setAddVisible(true)} /></View>
-    <View style={{gap:10,marginTop:14}}><Button variant="secondary" label="Poker groups" onPress={()=>navigation.navigate('Groups')} /><Button variant="secondary" label="Invitation inbox" onPress={()=>navigation.navigate('Inbox')} /></View>
+    {INVITATIONS_ENABLED && <View style={{gap:10,marginTop:14}}><Button variant="secondary" label="Poker groups" onPress={()=>navigation.navigate('Groups')} /><Button variant="secondary" label="Invitation inbox" onPress={()=>navigation.navigate('Inbox')} /></View>}
     <Button variant="secondary" label="Friends leaderboard" onPress={() => navigation.navigate('Leaderboard')} style={{
       marginTop: 14
     }} />

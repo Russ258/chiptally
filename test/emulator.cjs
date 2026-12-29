@@ -39,7 +39,7 @@ function modules(context) {
     // Resolves local helpers and the SDK while keeping production credentials out of the test process.
     function resolve(dependency) {
       if (dependency === '../firebase') return context;
-      if (dependency === '@react-native-async-storage/async-storage') return { getItem: async () => null, setItem: async () => undefined };
+      if (dependency === '@react-native-async-storage/async-storage') return { getItem: async () => null, setItem: async () => undefined, multiRemove: async () => undefined };
       if (dependency.startsWith('./')) return load(dependency.slice(2));
       return require(dependency);
     }
@@ -59,6 +59,22 @@ async function check(name, task) {
 // Requires a rules-denied operation to fail with the SDK's permission-denied error.
 async function denied(task) {
   await assert.rejects(task, (error) => String(error.code).includes('permission-denied'));
+}
+
+// Seeds a completed two-player game and its saved result as the emulator's administrator, bypassing the rules.
+async function seedFinishedGame(code, hostUid, uid) {
+  const value = (v) => v === null ? { nullValue: null } : typeof v === 'number' ? { integerValue: String(v) } : { stringValue: v };
+  const write = async (path, data) => {
+    const response = await fetch(`http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents/${path}`, {
+      method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, value(v)])) }),
+    });
+    assert.ok(response.ok, await response.text());
+  };
+  await write(`games/${code}`, { hostUid, status: 'complete', pot: 0, currentStreet: null, currentTurnSeatIndex: null });
+  await write(`games/${code}/players/${uid}`, { displayName: 'Member', stack: 100, totalBuyIn: 100 });
+  await write(`users/${uid}/sessionLinks/${code}`, { gameCode: code });
+  await write(`users/${uid}/sessionResults/${code}`, { gameCode: code, net: 0, totalBuyIn: 100, finalStack: 100 });
 }
 
 // Runs permissions and gameplay checks against disposable local demo data.
@@ -171,6 +187,24 @@ async function main() {
     await denied(() => firestore.updateDoc(firestore.doc(host.db,'games',code),{status:'active'}));
     await denied(() => firestore.updateDoc(firestore.doc(member.db,'games',code,'players',member.uid),{stack:999}));
   });
+  await check('only the host can keep the settled checklist, and it never changes a balance', async () => {
+    const transfer={from:host.uid,to:member.uid,amount:2};
+    const ref=(who,id=`${host.uid}~${member.uid}`) => firestore.doc(who.db,'games',code,'payments',id);
+    const record={...transfer,paid:true,updatedBy:host.uid,updatedAt:firestore.serverTimestamp()};
+    await hostTx.setPaymentMark(code,host.uid,transfer,true);
+    assert.equal((await firestore.getDoc(ref(member))).data().paid,true);
+    await hostTx.setPaymentMark(code,host.uid,transfer,false);
+    assert.equal((await firestore.getDoc(ref(member))).data().paid,false);
+    await hostTx.setPaymentMark(code,host.uid,{...transfer,unit:'cents'},true);
+    await denied(() => firestore.setDoc(ref(member),{...record,updatedBy:member.uid}));
+    await denied(() => firestore.setDoc(ref(host,'forged'),record));
+    await denied(() => firestore.setDoc(ref(host,`${host.uid}~nobody`),{...record,to:'nobody'}));
+    await denied(() => firestore.setDoc(ref(host),{...record,amount:-5}));
+    await denied(() => firestore.setDoc(ref(host),{...record,note:'extra'}));
+    await denied(() => firestore.deleteDoc(ref(host)));
+    const player=(await firestore.getDoc(firestore.doc(host.db,'games',code,'players',member.uid))).data();
+    assert.equal(player.stack-player.totalBuyIn,4);
+  });
   await check('history discovers completed results and removes them from resume choices', async () => {
     const sessions=await hostLoad('sessions').fetchMySessions(host.uid);
     assert.equal(sessions.length,1);
@@ -223,6 +257,56 @@ async function main() {
     await assert.rejects(() => storageApi.uploadBytes(ref,new Uint8Array([1]),{contentType:'text/plain'}));
     await assert.rejects(() => storageApi.uploadBytes(ref,new Uint8Array(5*1024*1024+1),{contentType:'image/png'}));
     await storageApi.deleteObject(ref);
+  });
+  await check('deleting an account from the phone clears private data and keeps the table balanced', async () => {
+    // More saved nights than the rules may look up documents for in one batch.
+    const codes=[...'ABCDEFGHJKLMNPQRSTUVWXYZ234567'].map(letter=>`ZZ${letter}Z`);
+    await Promise.all(codes.map(finished=>seedFinishedGame(finished,host.uid,member.uid)));
+    await memberLoad('sessions').rememberSession(member.uid,code);
+    await denied(() => firestore.getDocs(firestore.collection(member.db,'games')));
+    await denied(() => firestore.deleteDoc(firestore.doc(member.db,'users',member.uid,'sessionResults',code)));
+    await denied(() => firestore.deleteDoc(firestore.doc(stranger.db,'users',member.uid)));
+    const seat=firestore.doc(member.db,'games',code,'players',member.uid);
+    const before=(await firestore.getDoc(seat)).data();
+    await denied(() => firestore.updateDoc(seat,{displayName:'Deleted player',photoURL:null,accountDeleted:true,stack:9999}));
+    await denied(() => firestore.updateDoc(seat,{displayName:'Someone else',photoURL:null,accountDeleted:true}));
+    await denied(() => firestore.updateDoc(firestore.doc(stranger.db,'games',code,'players',member.uid),{displayName:'Deleted player',photoURL:null,accountDeleted:true}));
+
+    const { linkAnonymousAccount, deleteCurrentAccount }=memberLoad('profile');
+    const { createGroup, leaveGroup }=memberLoad('social');
+    await linkAnonymousAccount(`member-${member.uid}@example.test`.toLowerCase(),'local-test-password');
+    const groupId=await createGroup('Friday players');
+    const group=firestore.doc(member.db,'groups',groupId);
+    await denied(() => firestore.updateDoc(group,{members:[],ownerUid:member.uid,archived:true}));
+    await denied(() => firestore.updateDoc(group,{members:[member.uid,stranger.uid]}));
+    const friendCode=await memberLoad('friendCode').ensureFriendCode(member.uid);
+    const photo=storageApi.ref(member.storage,`profile-photos/${member.uid}`);
+    await storageApi.uploadBytes(photo,new Uint8Array([137,80,78,71]),{contentType:'image/png'});
+    await memberLoad('profile').saveProfile({displayName:'Member',photoURL:await storageApi.getDownloadURL(photo)});
+    const openCode=await memberLoad('gameCode').createGameWithCode(member.uid,{...settings,hostUid:member.uid},memberLoad('players').buildPlayerDoc('Member'));
+
+    await assert.rejects(() => deleteCurrentAccount('wrong-password'),error=>/wrong-password|invalid-credential/.test(error.code));
+    await assert.rejects(() => deleteCurrentAccount('local-test-password'),/open games/);
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'publicProfiles',member.uid))).exists(),true);
+    await memberLoad('firestoreTransactions').endSession(openCode);
+    await deleteCurrentAccount('local-test-password');
+
+    assert.equal(member.auth.currentUser,null);
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'publicProfiles',member.uid))).exists(),false);
+    assert.equal((await firestore.getDoc(firestore.doc(host.db,'friendCodes',friendCode))).exists(),false);
+    assert.equal((await hostLoad('friendships').listMyFriendships(host.uid)).length,0);
+    await assert.rejects(() => storageApi.getDownloadURL(storageApi.ref(host.storage,`profile-photos/${member.uid}`)),error=>error.code==='storage/object-not-found');
+    for (const path of ['sessionResults','sessionLinks','']) {
+      const response=await fetch(`http://127.0.0.1:8080/v1/projects/${projectId}/databases/(default)/documents/users/${member.uid}${path && `/${path}`}`,{headers:{Authorization:'Bearer owner'}});
+      if (path) assert.equal((await response.json()).documents,undefined); else assert.equal(response.status,404);
+    }
+    for (const finished of [code,codes[0],codes.at(-1)]) {
+      const player=(await firestore.getDoc(firestore.doc(host.db,'games',finished,'players',member.uid))).data();
+      assert.equal(player.displayName,'Deleted player');
+      assert.equal(player.photoURL,null);
+      if (finished===code) assert.deepEqual([player.stack,player.totalBuyIn],[before.stack,before.totalBuyIn]);
+    }
+    await assert.rejects(() => authApi.signInWithEmailAndPassword(member.auth,`member-${member.uid}@example.test`.toLowerCase(),'local-test-password'));
   });
   console.log(`\n${passed} emulator checks passed; all data was confined to ${projectId}.`);
 }
