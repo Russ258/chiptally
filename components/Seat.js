@@ -61,7 +61,7 @@ export default React.memo(Seat);
 const styles = StyleSheet.create({
   seat: { flex: 1, minHeight: 44 },
   plate: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 1, borderRadius: 16 },
-  ring: { ...StyleSheet.absoluteFillObject, margin: -4, borderWidth: 4, borderRadius: 20 },
+  ring: { ...StyleSheet.absoluteFill, margin: -4, borderWidth: 4, borderRadius: 20 },
   name: { fontFamily: displayFont, lineHeight: 20, maxWidth: '100%' },
   stack: { fontFamily: monoFont, maxWidth: '100%', letterSpacing: -0.5 },
   status: { position: 'absolute', alignSelf: 'center', top: -12 },
